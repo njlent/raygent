@@ -4,7 +4,7 @@
  <br/>
  Raygent</h1>
 
- <img src="https://img.shields.io/badge/Raycast Extensions-FF6363?logo=prisma"/> 
+ <img src="https://img.shields.io/badge/Raycast Extension-fff?logo=raycast"/> 
  <br>
  <img src="https://custom-icon-badges.demolab.com/badge/Codex-1a66ac?logo=openai"/> 
  <img src="https://img.shields.io/badge/Claude_Code-D97757?logo=claude&logoColor=fff"/> 
