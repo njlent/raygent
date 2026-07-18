@@ -1,6 +1,20 @@
-# raygent
+<div align="center">
 
-Native macOS Raycast control surface for Codex App, Codex CLI, and Claude Code.
+ <h1> <img src="assets/icon_prism-big.png" width="100px">
+ <br/>
+ Raygent</h1>
+
+ <img src="https://img.shields.io/badge/Raycast Extensions-FF6363?logo=prisma"/> 
+ <br>
+ <img src="https://custom-icon-badges.demolab.com/badge/Codex-1a66ac?logo=openai"/> 
+ <img src="https://img.shields.io/badge/Claude_Code-D97757?logo=claude&logoColor=fff"/> 
+ <img src="https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=F0F0F0"/> 
+
+
+</div>
+<br/>
+
+Native macOS Raycast control surface for Codex App, Codex CLI, and Claude Code CLI.
 
 raygent keeps the fast, keyboard-first shape of Raycast while exposing current and past coding-agent threads, live state, messages, file totals, replies, and native handoff.
 
