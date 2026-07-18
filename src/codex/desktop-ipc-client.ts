@@ -1,0 +1,387 @@
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import net from "node:net";
+
+import type {
+  DesktopConversationState,
+  DesktopPatch,
+  JsonRpcId,
+  LiveThread,
+  ThreadStatus,
+  UserInput,
+} from "./types";
+
+type IpcMessage = {
+  type: "request" | "response" | "broadcast" | "client-discovery-request" | string;
+  requestId?: string;
+  sourceClientId?: string;
+  targetClientIds?: string[];
+  resultType?: "success" | "error";
+  method?: string;
+  version?: number;
+  error?: string;
+  result?: Record<string, unknown>;
+  params?: Record<string, unknown>;
+  request?: IpcMessage;
+  response?: { canHandle: boolean };
+  targetClientId?: string;
+};
+
+type PendingRequest = {
+  resolve: (message: IpcMessage) => void;
+  reject: (error: Error) => void;
+  timeout: NodeJS.Timeout;
+};
+
+const MAX_FRAME_SIZE = 256 * 1024 * 1024;
+const SOCKET_PATH = join(homedir(), ".codex", "ipc", "ipc.sock");
+
+const METHOD_VERSIONS: Record<string, number> = {
+  "thread-stream-state-changed": 11,
+  "thread-stream-following-changed": 1,
+  "thread-follower-start-turn": 1,
+  "thread-follower-steer-turn": 1,
+  "thread-follower-interrupt-turn": 2,
+  "thread-follower-command-approval-decision": 1,
+  "thread-follower-file-approval-decision": 1,
+  "thread-follower-permissions-request-approval-response": 1,
+  "thread-follower-submit-user-input": 1,
+};
+
+function encodeFrame(message: IpcMessage): Buffer {
+  const payload = Buffer.from(JSON.stringify(message), "utf8");
+  const frame = Buffer.allocUnsafe(payload.length + 4);
+  frame.writeUInt32LE(payload.length, 0);
+  payload.copy(frame, 4);
+  return frame;
+}
+
+export function applyDesktopPatches(
+  state: DesktopConversationState,
+  patches: DesktopPatch[],
+): DesktopConversationState {
+  for (const patch of patches) {
+    if (patch.path.length === 0) continue;
+    let parent: unknown = state;
+    const parentPath = patch.path.slice(0, -1);
+    for (const [index, segment] of parentPath.entries()) {
+      if (typeof parent !== "object" || parent === null) break;
+      const record = parent as Record<string | number, unknown>;
+      if (record[segment] === undefined) {
+        record[segment] = typeof patch.path[index + 1] === "number" ? [] : {};
+      }
+      parent = record[segment];
+    }
+    if (typeof parent !== "object" || parent === null) continue;
+    const key = patch.path.at(-1) as string | number;
+    if (Array.isArray(parent) && typeof key === "number") {
+      if (patch.op === "remove") parent.splice(key, 1);
+      else if (patch.op === "add") parent.splice(key, 0, patch.value);
+      else parent[key] = patch.value;
+    } else {
+      const record = parent as Record<string | number, unknown>;
+      if (patch.op === "remove") delete record[key];
+      else record[key] = patch.value;
+    }
+  }
+  return state;
+}
+
+export class DesktopIpcClient extends EventEmitter {
+  private socket: net.Socket | null = null;
+  private buffer = Buffer.alloc(0);
+  private clientId = "initializing-client";
+  private readonly pending = new Map<string, PendingRequest>();
+  private readonly liveThreads = new Map<string, LiveThread>();
+  private readonly followedThreads = new Set<string>();
+  private disposed = false;
+
+  static async connect(): Promise<DesktopIpcClient> {
+    if (process.platform !== "darwin") throw new Error("Codex desktop IPC requires macOS");
+    const file = statSync(SOCKET_PATH);
+    if (!file.isSocket() || (process.getuid && file.uid !== process.getuid())) {
+      throw new Error("Codex desktop IPC socket failed its ownership check");
+    }
+    const client = new DesktopIpcClient();
+    await client.open();
+    return client;
+  }
+
+  getLiveThread(threadId: string): LiveThread | undefined {
+    return this.liveThreads.get(threadId);
+  }
+
+  getStatus(threadId: string): ThreadStatus | undefined {
+    return this.liveThreads.get(threadId)?.state.threadRuntimeStatus;
+  }
+
+  follow(threadId: string): void {
+    if (this.followedThreads.has(threadId)) return;
+    this.followedThreads.add(threadId);
+    this.broadcast("thread-stream-following-changed", {
+      conversationId: threadId,
+      hostId: "local",
+      following: true,
+    });
+  }
+
+  async sendMessage(threadId: string, text: string): Promise<void> {
+    const live = this.liveThreads.get(threadId);
+    if (!live) throw new Error("This thread is not owned by the running Codex app");
+    const input: UserInput[] = [{ type: "text", text, text_elements: [] }];
+    const active = live.state.threadRuntimeStatus?.type === "active";
+    if (active) {
+      await this.followerRequest(
+        "thread-follower-steer-turn",
+        {
+          conversationId: threadId,
+          input,
+          restoreMessage: false,
+          serviceTier: null,
+          attachments: [],
+          clientUserMessageId: randomUUID(),
+        },
+        live.ownerClientId,
+      );
+    } else {
+      await this.followerRequest(
+        "thread-follower-start-turn",
+        {
+          conversationId: threadId,
+          turnStartParams: { input, clientUserMessageId: randomUUID() },
+        },
+        live.ownerClientId,
+      );
+    }
+  }
+
+  async interrupt(threadId: string): Promise<void> {
+    const live = this.requireLiveThread(threadId);
+    await this.followerRequest(
+      "thread-follower-interrupt-turn",
+      { conversationId: threadId },
+      live.ownerClientId,
+    );
+  }
+
+  async answerApproval(
+    threadId: string,
+    requestId: JsonRpcId,
+    kind: "command" | "file",
+    decision: "accept" | "acceptForSession" | "decline" | "cancel",
+  ): Promise<void> {
+    const live = this.requireLiveThread(threadId);
+    await this.followerRequest(
+      kind === "command"
+        ? "thread-follower-command-approval-decision"
+        : "thread-follower-file-approval-decision",
+      { conversationId: threadId, requestId, decision },
+      live.ownerClientId,
+    );
+  }
+
+  async answerUserInput(
+    threadId: string,
+    requestId: JsonRpcId,
+    answers: Record<string, { answers: string[] }>,
+  ): Promise<void> {
+    const live = this.requireLiveThread(threadId);
+    await this.followerRequest(
+      "thread-follower-submit-user-input",
+      { conversationId: threadId, requestId, response: { answers } },
+      live.ownerClientId,
+    );
+  }
+
+  async answerPermissions(
+    threadId: string,
+    requestId: JsonRpcId,
+    response: {
+      permissions: Record<string, unknown>;
+      scope: "turn" | "session";
+    },
+  ): Promise<void> {
+    const live = this.requireLiveThread(threadId);
+    await this.followerRequest(
+      "thread-follower-permissions-request-approval-response",
+      { conversationId: threadId, requestId, response },
+      live.ownerClientId,
+    );
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const threadId of this.followedThreads) {
+      this.broadcast("thread-stream-following-changed", {
+        conversationId: threadId,
+        hostId: "local",
+        following: false,
+      });
+    }
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timeout);
+      pending.reject(new Error("Codex desktop IPC closed"));
+    }
+    this.pending.clear();
+    this.socket?.end();
+    this.socket = null;
+    this.removeAllListeners();
+  }
+
+  private async open(): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const socket = net.createConnection(SOCKET_PATH);
+      this.socket = socket;
+      socket.on("data", (chunk) => this.onData(chunk));
+      socket.once("error", reject);
+      socket.once("connect", resolve);
+    });
+    const response = await this.request("initialize", { clientType: "raygent" }, undefined, 0);
+    const id = response.result?.clientId;
+    if (typeof id !== "string") throw new Error("Codex desktop IPC initialization failed");
+    this.clientId = id;
+  }
+
+  private requireLiveThread(threadId: string): LiveThread {
+    const live = this.liveThreads.get(threadId);
+    if (!live) throw new Error("No live Codex desktop owner for this thread");
+    return live;
+  }
+
+  private followerRequest(
+    method: string,
+    params: Record<string, unknown>,
+    ownerClientId: string,
+  ): Promise<IpcMessage> {
+    return this.request(method, params, ownerClientId, METHOD_VERSIONS[method] ?? 0, 30_000);
+  }
+
+  private request(
+    method: string,
+    params: Record<string, unknown>,
+    targetClientId?: string,
+    version = METHOD_VERSIONS[method] ?? 0,
+    timeoutMs = 8_000,
+  ): Promise<IpcMessage> {
+    const requestId = randomUUID();
+    const message: IpcMessage = {
+      type: "request",
+      requestId,
+      sourceClientId: this.clientId,
+      version,
+      method,
+      params,
+    };
+    if (targetClientId) message.targetClientId = targetClientId;
+
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pending.delete(requestId);
+        reject(new Error(`Codex desktop request timed out: ${method}`));
+      }, timeoutMs);
+      this.pending.set(requestId, { resolve, reject, timeout });
+      this.write(message);
+    });
+  }
+
+  private broadcast(method: string, params: Record<string, unknown>): void {
+    if (!this.socket?.writable || this.clientId === "initializing-client") return;
+    this.write({
+      type: "broadcast",
+      method,
+      sourceClientId: this.clientId,
+      version: METHOD_VERSIONS[method] ?? 0,
+      params,
+    });
+  }
+
+  private write(message: IpcMessage): void {
+    this.socket?.write(encodeFrame(message));
+  }
+
+  private onData(chunk: Buffer): void {
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    while (this.buffer.length >= 4) {
+      const size = this.buffer.readUInt32LE(0);
+      if (size === 0 || size > MAX_FRAME_SIZE) {
+        this.socket?.destroy(new Error(`Invalid Codex IPC frame length: ${size}`));
+        return;
+      }
+      if (this.buffer.length < size + 4) return;
+      const payload = this.buffer.subarray(4, size + 4).toString("utf8");
+      this.buffer = this.buffer.subarray(size + 4);
+      try {
+        this.route(JSON.parse(payload) as IpcMessage);
+      } catch (error) {
+        this.emit("protocolError", error);
+      }
+    }
+  }
+
+  private route(message: IpcMessage): void {
+    if (message.type === "response" && message.requestId) {
+      const pending = this.pending.get(message.requestId);
+      if (!pending) return;
+      clearTimeout(pending.timeout);
+      this.pending.delete(message.requestId);
+      if (message.resultType === "error")
+        pending.reject(new Error(message.error ?? "Codex IPC error"));
+      else pending.resolve(message);
+      return;
+    }
+
+    if (message.type === "client-discovery-request" && message.requestId) {
+      this.write({
+        type: "client-discovery-response",
+        requestId: message.requestId,
+        response: { canHandle: false },
+      });
+      return;
+    }
+
+    if (message.type !== "broadcast" || message.method !== "thread-stream-state-changed") return;
+    const params = message.params;
+    const threadId = params?.conversationId;
+    const change = params?.change as
+      | { type: "snapshot"; revision: number; conversationState: DesktopConversationState }
+      | { type: "patches"; baseRevision: number; revision: number; patches: DesktopPatch[] }
+      | undefined;
+    if (typeof threadId !== "string" || !change || !message.sourceClientId) return;
+
+    if (change.type === "snapshot") {
+      const live: LiveThread = {
+        threadId,
+        ownerClientId: message.sourceClientId,
+        revision: change.revision,
+        state: change.conversationState,
+      };
+      this.liveThreads.set(threadId, live);
+      this.emit("liveThread", live);
+      return;
+    }
+
+    const live = this.liveThreads.get(threadId);
+    if (
+      !live ||
+      live.ownerClientId !== message.sourceClientId ||
+      live.revision !== change.baseRevision
+    )
+      return;
+    applyDesktopPatches(live.state, change.patches);
+    live.revision = change.revision;
+    this.emit("liveThread", { ...live });
+  }
+}
+
+let sharedDesktopClient: Promise<DesktopIpcClient | null> | null = null;
+
+export function getDesktopIpc(): Promise<DesktopIpcClient | null> {
+  if (!sharedDesktopClient) {
+    sharedDesktopClient = DesktopIpcClient.connect().catch(() => null);
+  }
+  return sharedDesktopClient;
+}
