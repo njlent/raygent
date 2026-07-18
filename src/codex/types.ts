@@ -13,6 +13,12 @@ export type UserInput =
   | { type: "skill"; name: string; path: string }
   | { type: "mention"; name: string; path: string };
 
+export type FileChange = {
+  path?: string;
+  kind?: { type?: "add" | "delete" | "update" | string; move_path?: string | null };
+  diff?: string;
+};
+
 export type ThreadItem = {
   type: string;
   id?: string;
@@ -24,7 +30,7 @@ export type ThreadItem = {
   status?: string;
   aggregatedOutput?: string | null;
   exitCode?: number | null;
-  changes?: unknown[];
+  changes?: FileChange[];
   server?: string;
   tool?: string;
   summary?: string[];

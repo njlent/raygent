@@ -8,7 +8,10 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing the usefu
 
 - Browse and search recent Codex threads.
 - See live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states with distinct icons and colors.
-- Open a thread inside Raycast and watch messages, tool calls, commands, file changes, and progress update live.
+- Open a thread inside Raycast as a newest-first chat feed that updates live without moving your selection.
+- Reply from the chat search field with Return, or open the multiline composer with Command-Return.
+- Keep tool activity out of the conversation while retaining an on-demand hidden activity summary.
+- See Codex-style file totals with files changed, additions, and deletions in the information pane.
 - Send a new message to an idle thread or steer a running turn.
 - Stop the current turn.
 - Approve or decline command and file-change requests.

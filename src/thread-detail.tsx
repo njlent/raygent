@@ -1,4 +1,15 @@
-import { Action, ActionPanel, Detail, Icon, Keyboard, Toast, open, showToast } from "@raycast/api";
+import {
+  Action,
+  ActionPanel,
+  Color,
+  Detail,
+  Icon,
+  Keyboard,
+  List,
+  Toast,
+  open,
+  showToast,
+} from "@raycast/api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
@@ -18,11 +29,18 @@ import {
   sendThreadMessage,
 } from "./codex/controller";
 import {
+  conversationMessages,
+  fileChangeStats,
+  hiddenActivityCount,
+  messagePreview,
+  renderHiddenActivityMarkdown,
+  renderMessageMarkdown,
+} from "./codex/conversation";
+import {
   effectiveStatus,
   latestActiveTurnId,
   pendingDesktopRequests,
   presentStatus,
-  renderConversationMarkdown,
   requestSummary,
   threadTitle,
 } from "./codex/presentation";
@@ -39,6 +57,7 @@ export function ThreadDetail(props: {
   const [appRequests, setAppRequests] = useState<AppServerMessage[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string>();
+  const [draft, setDraft] = useState("");
   const refreshTimer = useRef<NodeJS.Timeout | undefined>(undefined);
   const clientsRef = useRef<ControllerClients | undefined>(undefined);
 
@@ -113,25 +132,45 @@ export function ThreadDetail(props: {
   }, [props.preferences, refresh, thread.id]);
 
   useEffect(() => {
-    if (!clients || live) return;
-    const active = thread.status.type === "active";
-    if (!active) return;
+    if (!clients || live || thread.status.type !== "active") return;
     const timer = setInterval(() => void refresh(), 1_500);
     return () => clearInterval(timer);
   }, [clients, live, refresh, thread.status.type]);
 
   const status = presentStatus(effectiveStatus(thread, live));
+  const working = effectiveStatus(thread, live).type === "active";
   const desktopRequests = pendingDesktopRequests(live);
   const activeTurnId = latestActiveTurnId(thread, live);
-  const markdown = useMemo(
-    () => renderConversationMarkdown(thread, live, loadError),
-    [thread, live, loadError],
-  );
+  const messages = useMemo(() => conversationMessages(thread, live), [thread, live]);
+  const hiddenCount = useMemo(() => hiddenActivityCount(thread, live), [thread, live]);
+  const hiddenMarkdown = useMemo(() => renderHiddenActivityMarkdown(thread, live), [thread, live]);
+  const latestMessageId = messages[0]?.id;
+  const model = live?.state.latestModel;
 
   async function sendMessage(text: string) {
     if (!clients) throw new Error("Codex connection is not ready");
     await sendThreadMessage(clients, thread.id, text);
     await refresh(clients);
+  }
+
+  async function sendDraft() {
+    const text = draft.trim();
+    if (!text) {
+      await showToast({ style: Toast.Style.Failure, title: "Write a message first" });
+      return;
+    }
+    const toast = await showToast({ style: Toast.Style.Animated, title: "Sending to Codex…" });
+    setDraft("");
+    try {
+      await sendMessage(text);
+      toast.style = Toast.Style.Success;
+      toast.title = working ? "Steering sent" : "Message sent";
+    } catch (cause) {
+      setDraft(text);
+      toast.style = Toast.Style.Failure;
+      toast.title = "Could not send message";
+      toast.message = cause instanceof Error ? cause.message : String(cause);
+    }
   }
 
   async function interrupt() {
@@ -209,41 +248,19 @@ export function ThreadDetail(props: {
     setAppRequests((current) => current.filter((request) => request.id !== message.id));
   }
 
-  const working = effectiveStatus(thread, live).type === "active";
-  const model = live?.state.latestModel;
-
-  return (
-    <Detail
-      navigationTitle={threadTitle(thread)}
-      isLoading={isLoading}
-      markdown={markdown}
-      metadata={
-        <Detail.Metadata>
-          <Detail.Metadata.TagList title="State">
-            <Detail.Metadata.TagList.Item text={status.label} color={status.color} />
-          </Detail.Metadata.TagList>
-          <Detail.Metadata.Label title="Project" text={thread.cwd} icon={Icon.Folder} />
-          {typeof model === "string" ? (
-            <Detail.Metadata.Label title="Model" text={model} icon={Icon.Stars} />
-          ) : null}
-          <Detail.Metadata.Label
-            title="Updated"
-            text={new Date(thread.updatedAt * 1_000).toLocaleString()}
-            icon={Icon.Clock}
-          />
-          <Detail.Metadata.Separator />
-          <Detail.Metadata.Label
-            title="Transport"
-            text={live ? "Codex desktop · live" : "Codex app-server"}
-            icon={live ? Icon.Bolt : Icon.Terminal}
-          />
-        </Detail.Metadata>
-      }
-      actions={
-        <ActionPanel>
-          <ActionPanel.Section title="Interact">
-            <Action.Push
+  function actions() {
+    return (
+      <ActionPanel>
+        <ActionPanel.Section title="Chat">
+          {draft.trim() ? (
+            <Action
               title={working ? "Steer Codex" : "Send Message"}
+              icon={Icon.ArrowRight}
+              onAction={sendDraft}
+            />
+          ) : (
+            <Action.Push
+              title={working ? "Steer Codex" : "Write Message"}
               icon={Icon.Message}
               target={
                 <PromptForm
@@ -255,166 +272,296 @@ export function ThreadDetail(props: {
                 />
               }
             />
-            {working ? (
-              <Action
-                title="Stop Current Turn"
-                icon={Icon.Stop}
-                style={Action.Style.Destructive}
-                onAction={interrupt}
+          )}
+          <Action.Push
+            title="Open Multiline Composer"
+            icon={Icon.Text}
+            target={
+              <PromptForm
+                title={working ? "Steer Codex" : "Send Message"}
+                placeholder={
+                  working ? "Add context or redirect the current turn…" : "Ask Codex to continue…"
+                }
+                onSubmit={sendMessage}
               />
-            ) : null}
-          </ActionPanel.Section>
+            }
+          />
+          {working ? (
+            <Action
+              title="Stop Current Turn"
+              icon={Icon.Stop}
+              style={Action.Style.Destructive}
+              onAction={interrupt}
+            />
+          ) : null}
+        </ActionPanel.Section>
 
-          {desktopRequests.map((request) =>
-            isApprovalRequest(request) ? (
-              <ActionPanel.Section key={String(request.id)} title={requestSummary(request)}>
+        {desktopRequests.map((request) =>
+          isApprovalRequest(request) ? (
+            <ActionPanel.Section key={String(request.id)} title={requestSummary(request)}>
+              <Action
+                title="Approve Once"
+                icon={Icon.CheckCircle}
+                onAction={() => answerDesktopApproval(request, "accept")}
+              />
+              <Action
+                title="Approve for Session"
+                icon={Icon.Shield}
+                onAction={() => answerDesktopApproval(request, "acceptForSession")}
+              />
+              <Action
+                title="Decline"
+                icon={Icon.XMarkCircle}
+                style={Action.Style.Destructive}
+                onAction={() => answerDesktopApproval(request, "decline")}
+              />
+            </ActionPanel.Section>
+          ) : request.method === "item/permissions/requestApproval" && clients?.desktop ? (
+            <ActionPanel.Section key={String(request.id)} title="Codex Requests Permissions">
+              <Action
+                title="Allow for Turn"
+                icon={Icon.CheckCircle}
+                onAction={() => answerDesktopPermissions(request, "turn")}
+              />
+              <Action
+                title="Allow for Session"
+                icon={Icon.Shield}
+                onAction={() => answerDesktopPermissions(request, "session")}
+              />
+              <Action
+                title="Decline Permissions"
+                icon={Icon.XMarkCircle}
+                style={Action.Style.Destructive}
+                onAction={() => answerDesktopPermissions(request, "decline")}
+              />
+            </ActionPanel.Section>
+          ) : request.method === "item/tool/requestUserInput" && clients?.desktop ? (
+            <ActionPanel.Section key={String(request.id)} title="Codex Needs Input">
+              <Action.Push
+                title="Answer Codex"
+                icon={Icon.QuestionMarkCircle}
+                target={
+                  <RequestInputForm
+                    request={request}
+                    onSubmit={(answers) =>
+                      clients.desktop!.answerUserInput(thread.id, request.id, answers)
+                    }
+                  />
+                }
+              />
+            </ActionPanel.Section>
+          ) : null,
+        )}
+
+        {appRequests.map((request) => {
+          if (
+            request.method === "item/commandExecution/requestApproval" ||
+            request.method === "item/fileChange/requestApproval"
+          ) {
+            return (
+              <ActionPanel.Section key={String(request.id)} title="Codex App-Server Approval">
                 <Action
                   title="Approve Once"
                   icon={Icon.CheckCircle}
-                  onAction={() => answerDesktopApproval(request, "accept")}
+                  onAction={() => answerAppApproval(request, "accept")}
                 />
                 <Action
                   title="Approve for Session"
                   icon={Icon.Shield}
-                  onAction={() => answerDesktopApproval(request, "acceptForSession")}
+                  onAction={() => answerAppApproval(request, "acceptForSession")}
                 />
                 <Action
                   title="Decline"
                   icon={Icon.XMarkCircle}
                   style={Action.Style.Destructive}
-                  onAction={() => answerDesktopApproval(request, "decline")}
+                  onAction={() => answerAppApproval(request, "decline")}
                 />
               </ActionPanel.Section>
-            ) : request.method === "item/permissions/requestApproval" && clients?.desktop ? (
-              <ActionPanel.Section key={String(request.id)} title="Codex Requests Permissions">
-                <Action
-                  title="Allow for Turn"
-                  icon={Icon.CheckCircle}
-                  onAction={() => answerDesktopPermissions(request, "turn")}
-                />
-                <Action
-                  title="Allow for Session"
-                  icon={Icon.Shield}
-                  onAction={() => answerDesktopPermissions(request, "session")}
-                />
-                <Action
-                  title="Decline Permissions"
-                  icon={Icon.XMarkCircle}
-                  style={Action.Style.Destructive}
-                  onAction={() => answerDesktopPermissions(request, "decline")}
-                />
-              </ActionPanel.Section>
-            ) : request.method === "item/tool/requestUserInput" && clients?.desktop ? (
+            );
+          }
+          if (request.method === "item/tool/requestUserInput" && request.id !== undefined) {
+            return (
               <ActionPanel.Section key={String(request.id)} title="Codex Needs Input">
                 <Action.Push
                   title="Answer Codex"
                   icon={Icon.QuestionMarkCircle}
                   target={
                     <RequestInputForm
-                      request={request}
-                      onSubmit={(answers) =>
-                        clients.desktop!.answerUserInput(thread.id, request.id, answers)
-                      }
+                      request={{
+                        id: request.id,
+                        method: request.method,
+                        params: (request.params as Record<string, unknown>) ?? {},
+                      }}
+                      onSubmit={(answers) => answerAppUserInput(request, answers)}
                     />
                   }
                 />
               </ActionPanel.Section>
-            ) : null,
-          )}
+            );
+          }
+          if (request.method === "item/permissions/requestApproval") {
+            return (
+              <ActionPanel.Section key={String(request.id)} title="Codex Requests Permissions">
+                <Action
+                  title="Allow for Turn"
+                  icon={Icon.CheckCircle}
+                  onAction={() => answerAppPermissions(request, "turn")}
+                />
+                <Action
+                  title="Allow for Session"
+                  icon={Icon.Shield}
+                  onAction={() => answerAppPermissions(request, "session")}
+                />
+                <Action
+                  title="Decline Permissions"
+                  icon={Icon.XMarkCircle}
+                  style={Action.Style.Destructive}
+                  onAction={() => answerAppPermissions(request, "decline")}
+                />
+              </ActionPanel.Section>
+            );
+          }
+          return null;
+        })}
 
-          {appRequests.map((request) => {
-            if (
-              request.method === "item/commandExecution/requestApproval" ||
-              request.method === "item/fileChange/requestApproval"
-            ) {
-              return (
-                <ActionPanel.Section key={String(request.id)} title="Codex App-Server Approval">
-                  <Action
-                    title="Approve Once"
-                    icon={Icon.CheckCircle}
-                    onAction={() => answerAppApproval(request, "accept")}
-                  />
-                  <Action
-                    title="Approve for Session"
-                    icon={Icon.Shield}
-                    onAction={() => answerAppApproval(request, "acceptForSession")}
-                  />
-                  <Action
-                    title="Decline"
-                    icon={Icon.XMarkCircle}
-                    style={Action.Style.Destructive}
-                    onAction={() => answerAppApproval(request, "decline")}
-                  />
-                </ActionPanel.Section>
-              );
-            }
-            if (request.method === "item/tool/requestUserInput" && request.id !== undefined) {
-              return (
-                <ActionPanel.Section key={String(request.id)} title="Codex Needs Input">
-                  <Action.Push
-                    title="Answer Codex"
-                    icon={Icon.QuestionMarkCircle}
-                    target={
-                      <RequestInputForm
-                        request={{
-                          id: request.id,
-                          method: request.method,
-                          params: (request.params as Record<string, unknown>) ?? {},
-                        }}
-                        onSubmit={(answers) => answerAppUserInput(request, answers)}
-                      />
-                    }
-                  />
-                </ActionPanel.Section>
-              );
-            }
-            if (request.method === "item/permissions/requestApproval") {
-              return (
-                <ActionPanel.Section key={String(request.id)} title="Codex Requests Permissions">
-                  <Action
-                    title="Allow for Turn"
-                    icon={Icon.CheckCircle}
-                    onAction={() => answerAppPermissions(request, "turn")}
-                  />
-                  <Action
-                    title="Allow for Session"
-                    icon={Icon.Shield}
-                    onAction={() => answerAppPermissions(request, "session")}
-                  />
-                  <Action
-                    title="Decline Permissions"
-                    icon={Icon.XMarkCircle}
-                    style={Action.Style.Destructive}
-                    onAction={() => answerAppPermissions(request, "decline")}
-                  />
-                </ActionPanel.Section>
-              );
-            }
-            return null;
-          })}
+        <ActionPanel.Section title="Thread">
+          {hiddenCount ? (
+            <Action.Push
+              title={`View Hidden Activity (${hiddenCount})`}
+              icon={Icon.Eye}
+              target={<Detail navigationTitle="Hidden Activity" markdown={hiddenMarkdown} />}
+            />
+          ) : null}
+          <Action
+            title="Open in Codex App"
+            icon={Icon.AppWindow}
+            shortcut={Keyboard.Shortcut.Common.OpenWith}
+            onAction={() => open(`codex://threads/${thread.id}`)}
+          />
+          <Action
+            title="Refresh"
+            icon={Icon.ArrowClockwise}
+            shortcut={Keyboard.Shortcut.Common.Refresh}
+            onAction={() => refresh()}
+          />
+          <Action.CopyToClipboard title="Copy Thread ID" content={thread.id} />
+          <Action.CopyToClipboard
+            title="Copy Working Directory"
+            content={thread.cwd}
+            icon={Icon.Folder}
+          />
+        </ActionPanel.Section>
+      </ActionPanel>
+    );
+  }
 
-          <ActionPanel.Section title="Thread">
-            <Action
-              title="Open in Codex App"
-              icon={Icon.AppWindow}
-              shortcut={Keyboard.Shortcut.Common.OpenWith}
-              onAction={() => open(`codex://threads/${thread.id}`)}
+  function detailMetadata(turnId: string) {
+    const changes = fileChangeStats(thread, live, turnId);
+    return (
+      <List.Item.Detail.Metadata>
+        <List.Item.Detail.Metadata.TagList title="State">
+          <List.Item.Detail.Metadata.TagList.Item text={status.label} color={status.color} />
+        </List.Item.Detail.Metadata.TagList>
+        {changes.files ? (
+          <List.Item.Detail.Metadata.TagList title="Changes">
+            <List.Item.Detail.Metadata.TagList.Item
+              text={`${changes.files} file${changes.files === 1 ? "" : "s"} changed`}
+              color={Color.SecondaryText}
             />
-            <Action
-              title="Refresh"
-              icon={Icon.ArrowClockwise}
-              shortcut={Keyboard.Shortcut.Common.Refresh}
-              onAction={() => refresh()}
+            <List.Item.Detail.Metadata.TagList.Item
+              text={`+${changes.additions}`}
+              color={Color.Green}
             />
-            <Action.CopyToClipboard title="Copy Thread ID" content={thread.id} />
-            <Action.CopyToClipboard
-              title="Copy Working Directory"
-              content={thread.cwd}
-              icon={Icon.Folder}
+            <List.Item.Detail.Metadata.TagList.Item
+              text={`−${changes.deletions}`}
+              color={Color.Red}
             />
-          </ActionPanel.Section>
-        </ActionPanel>
-      }
-    />
+          </List.Item.Detail.Metadata.TagList>
+        ) : null}
+        <List.Item.Detail.Metadata.Separator />
+        <List.Item.Detail.Metadata.Label title="Project" text={thread.cwd} icon={Icon.Folder} />
+        {typeof model === "string" ? (
+          <List.Item.Detail.Metadata.Label title="Model" text={model} icon={Icon.Stars} />
+        ) : null}
+        <List.Item.Detail.Metadata.Label
+          title="Updated"
+          text={new Date(thread.updatedAt * 1_000).toLocaleString()}
+          icon={Icon.Clock}
+        />
+        {hiddenCount ? (
+          <List.Item.Detail.Metadata.Label
+            title="Activity"
+            text={`${hiddenCount} hidden event${hiddenCount === 1 ? "" : "s"}`}
+            icon={Icon.EyeDisabled}
+          />
+        ) : null}
+        <List.Item.Detail.Metadata.Label
+          title="Transport"
+          text={live ? "Codex desktop · live" : "Codex app-server"}
+          icon={live ? Icon.Bolt : Icon.Terminal}
+        />
+        {loadError ? (
+          <List.Item.Detail.Metadata.Label
+            title="Connection"
+            text={loadError}
+            icon={Icon.Warning}
+          />
+        ) : null}
+      </List.Item.Detail.Metadata>
+    );
+  }
+
+  return (
+    <List
+      navigationTitle={threadTitle(thread)}
+      isLoading={isLoading}
+      isShowingDetail
+      filtering={false}
+      searchText={draft}
+      onSearchTextChange={setDraft}
+      searchBarPlaceholder={working ? "Steer Codex…  ↵ send" : "Message Codex…  ↵ send"}
+      actions={actions()}
+    >
+      {messages.length ? (
+        messages.map((message) => (
+          <List.Item
+            key={message.id}
+            id={message.id}
+            title={{ value: messagePreview(message), tooltip: message.text }}
+            subtitle={message.label}
+            icon={{
+              source: message.role === "user" ? Icon.PersonCircle : Icon.Stars,
+              tintColor: message.role === "user" ? Color.SecondaryText : Color.Blue,
+            }}
+            accessories={
+              message.id === latestMessageId && working
+                ? [
+                    {
+                      icon: { source: Icon.CircleProgress, tintColor: Color.Green },
+                      tooltip: "Working",
+                    },
+                  ]
+                : message.startedAt
+                  ? [{ date: new Date(message.startedAt * 1_000), tooltip: "Turn started" }]
+                  : []
+            }
+            detail={
+              <List.Item.Detail
+                markdown={renderMessageMarkdown(message, loadError)}
+                metadata={detailMetadata(message.turnId)}
+              />
+            }
+            actions={actions()}
+          />
+        ))
+      ) : (
+        <List.EmptyView
+          title="No Messages Yet"
+          description="Type a message above, then press Return to start chatting with Codex."
+          icon={Icon.Message}
+          actions={actions()}
+        />
+      )}
+    </List>
   );
 }
