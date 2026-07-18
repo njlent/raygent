@@ -26,8 +26,10 @@ import {
   interruptThread,
   isApprovalRequest,
   respondToAppServerApproval,
+  resumeCodexInTerminal,
   sendThreadMessage,
 } from "./codex/controller";
+import type { AgentSource } from "./agents/source";
 import {
   conversationMessages,
   fileChangeStats,
@@ -50,7 +52,9 @@ export function ThreadDetail(props: {
   initialThread: CodexThread;
   initialLive?: LiveThread;
   preferences: Preferences;
+  surface?: Extract<AgentSource, "codex-app" | "codex-cli">;
 }) {
+  const surface = props.surface ?? "codex-app";
   const [thread, setThread] = useState(props.initialThread);
   const [live, setLive] = useState<LiveThread | undefined>(props.initialLive);
   const [clients, setClients] = useState<ControllerClients>();
@@ -90,7 +94,7 @@ export function ThreadDetail(props: {
         controller = connected;
         clientsRef.current = connected;
         setClients(connected);
-        connected.desktop?.follow(thread.id);
+        if (surface === "codex-app") connected.desktop?.follow(thread.id);
         onLiveThread = (next: LiveThread) => {
           if (next.threadId === thread.id) setLive(next);
         };
@@ -129,7 +133,7 @@ export function ThreadDetail(props: {
       if (onNotification) controller?.appServer.off("notification", onNotification);
       if (onServerRequest) controller?.appServer.off("serverRequest", onServerRequest);
     };
-  }, [props.preferences, refresh, thread.id]);
+  }, [props.preferences, refresh, surface, thread.id]);
 
   useEffect(() => {
     if (!clients || live || thread.status.type !== "active") return;
@@ -185,6 +189,22 @@ export function ThreadDetail(props: {
       toast.style = Toast.Style.Failure;
       toast.title = "Could not stop Codex";
       toast.message = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+
+  async function openSource() {
+    if (surface === "codex-app") {
+      await open(`codex://threads/${thread.id}`);
+      return;
+    }
+    try {
+      await resumeCodexInTerminal(thread, props.preferences);
+    } catch (cause) {
+      await showToast({
+        style: Toast.Style.Failure,
+        title: "Could not open Codex CLI",
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
     }
   }
 
@@ -433,10 +453,10 @@ export function ThreadDetail(props: {
             />
           ) : null}
           <Action
-            title="Open in Codex App"
-            icon={Icon.AppWindow}
+            title={surface === "codex-app" ? "Open in Codex App" : "Resume in Terminal"}
+            icon={surface === "codex-app" ? Icon.AppWindow : Icon.Terminal}
             shortcut={Keyboard.Shortcut.Common.OpenWith}
-            onAction={() => open(`codex://threads/${thread.id}`)}
+            onAction={openSource}
           />
           <Action
             title="Refresh"
@@ -497,9 +517,18 @@ export function ThreadDetail(props: {
         ) : null}
         <List.Item.Detail.Metadata.Label
           title="Transport"
-          text={live ? "Codex desktop · live" : "Codex app-server"}
+          text={
+            surface === "codex-cli"
+              ? "Codex CLI · app-server"
+              : live
+                ? "Codex desktop · live"
+                : "Codex app-server"
+          }
           icon={live ? Icon.Bolt : Icon.Terminal}
         />
+        {thread.archived ? (
+          <List.Item.Detail.Metadata.Label title="History" text="Archived" icon={Icon.Box} />
+        ) : null}
         {loadError ? (
           <List.Item.Detail.Metadata.Label
             title="Connection"

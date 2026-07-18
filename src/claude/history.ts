@@ -1,0 +1,466 @@
+import { execFile } from "node:child_process";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import type { Dirent } from "node:fs";
+import { open as openFile, readFile, readdir, stat } from "node:fs/promises";
+
+import type { ClaudeFileChange, ClaudeHistoryRecord, ClaudeMessage, ClaudeThread } from "./types";
+
+const execFileAsync = promisify(execFile);
+const CLAUDE_ROOT = process.env.CLAUDE_CONFIG_DIR
+  ? resolve(process.env.CLAUDE_CONFIG_DIR.replace(/^~(?=\/|$)/, homedir()))
+  : join(homedir(), ".claude");
+const CLAUDE_PROJECTS = join(CLAUDE_ROOT, "projects");
+const CLAUDE_SESSIONS = join(CLAUDE_ROOT, "sessions");
+const MAX_HISTORY_BYTES = 8 * 1_024 * 1_024;
+const MAX_HISTORY_RECORDS = 5_000;
+const MAX_MESSAGES = 200;
+const MAX_MESSAGE_CHARS = 20_000;
+const MAX_ACTIVITIES = 1_000;
+const MAX_FILE_CHANGES = 1_000;
+
+type CacheEntry = { mtimeMs: number; size: number; thread: ClaudeThread };
+const cache = new Map<string, CacheEntry>();
+const raygentRunning = new Set<string>();
+
+function timestamp(value?: string): number | null {
+  if (!value) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time / 1_000 : null;
+}
+
+function contentText(content: string | Array<Record<string, unknown>> | undefined): string {
+  if (typeof content === "string") return content.trim().slice(0, MAX_MESSAGE_CHARS);
+  if (!Array.isArray(content)) return "";
+  return content
+    .flatMap((block) => {
+      if (!block || typeof block !== "object" || block.type !== "text") return [];
+      return typeof block.text === "string" ? [block.text] : [];
+    })
+    .join("\n\n")
+    .trim()
+    .slice(0, MAX_MESSAGE_CHARS);
+}
+
+function splitLines(value: unknown): string[] {
+  if (typeof value !== "string" || !value) return [];
+  const result = value.split("\n");
+  if (result.at(-1) === "") result.pop();
+  return result;
+}
+
+function changedLineCounts(oldValue: unknown, newValue: unknown) {
+  const oldLines = splitLines(oldValue);
+  const newLines = splitLines(newValue);
+  let start = 0;
+  while (
+    start < oldLines.length &&
+    start < newLines.length &&
+    oldLines[start] === newLines[start]
+  ) {
+    start += 1;
+  }
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  while (oldEnd > start && newEnd > start && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd -= 1;
+    newEnd -= 1;
+  }
+
+  const removed = oldLines.slice(start, oldEnd);
+  const added = newLines.slice(start, newEnd);
+  if (removed.length * added.length > 100_000) {
+    return { additions: 0, deletions: 0, lineCountsKnown: false };
+  }
+
+  const longest = new Array<number>(added.length + 1).fill(0);
+  for (const oldLine of removed) {
+    let diagonal = 0;
+    for (let index = 1; index <= added.length; index += 1) {
+      const above = longest[index];
+      longest[index] =
+        oldLine === added[index - 1] ? diagonal + 1 : Math.max(longest[index], longest[index - 1]);
+      diagonal = above;
+    }
+  }
+  const unchanged = longest[added.length];
+  return {
+    additions: added.length - unchanged,
+    deletions: removed.length - unchanged,
+    lineCountsKnown: true,
+  };
+}
+
+function fileChange(turnId: string, name: string, input: unknown): ClaudeFileChange | null {
+  if (!input || typeof input !== "object") return null;
+  const values = input as Record<string, unknown>;
+  const path = values.file_path;
+  if (typeof path !== "string") return null;
+  if (name === "Write") {
+    return { turnId, path, additions: 0, deletions: 0, lineCountsKnown: false };
+  }
+  if (name === "Edit") {
+    const oldValue = values.old_string;
+    const newValue = values.new_string;
+    const lineAligned =
+      typeof oldValue === "string" &&
+      typeof newValue === "string" &&
+      oldValue.endsWith("\n") &&
+      newValue.endsWith("\n");
+    if (values.replace_all === true || !lineAligned) {
+      return { turnId, path, additions: 0, deletions: 0, lineCountsKnown: false };
+    }
+    const counts = changedLineCounts(oldValue, newValue);
+    return {
+      turnId,
+      path,
+      ...counts,
+    };
+  }
+  return null;
+}
+
+function imageOnlyUserText(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content.some(
+    (block) =>
+      block && typeof block === "object" && (block.type === "image" || block.type === "image_url"),
+  )
+    ? "[Image attachment]"
+    : "";
+}
+
+function currentBranch(records: ClaudeHistoryRecord[]): ClaudeHistoryRecord[] {
+  const linked = records.filter(
+    (record) =>
+      !record.isSidechain &&
+      record.uuid &&
+      Object.prototype.hasOwnProperty.call(record, "parentUuid"),
+  );
+  if (!linked.length) return records;
+
+  const byId = new Map(
+    records.flatMap((record) =>
+      record.uuid && !record.isSidechain ? [[record.uuid, record] as const] : [],
+    ),
+  );
+  const leaf = [...linked]
+    .reverse()
+    .find(
+      (record) =>
+        record.type === "user" ||
+        record.type === "assistant" ||
+        (record.type === "attachment" && record.attachment?.commandMode === "prompt"),
+    );
+  if (!leaf?.uuid) return records;
+
+  const branch = new Set<string>();
+  let cursor: ClaudeHistoryRecord | undefined = leaf;
+  while (cursor?.uuid && !branch.has(cursor.uuid)) {
+    branch.add(cursor.uuid);
+    cursor = cursor.parentUuid ? byId.get(cursor.parentUuid) : undefined;
+  }
+  return records.filter(
+    (record) =>
+      !record.isSidechain &&
+      (record.uuid ? branch.has(record.uuid) : Boolean(record.aiTitle || record.customTitle)),
+  );
+}
+
+export function parseClaudeHistory(
+  records: ClaudeHistoryRecord[],
+  filePath: string,
+  modifiedAt: number,
+  active = false,
+): ClaudeThread {
+  records = currentBranch(records);
+  const id = records.find((record) => record.sessionId)?.sessionId ?? basename(filePath, ".jsonl");
+  const messages: ClaudeMessage[] = [];
+  const activities: ClaudeThread["activities"] = [];
+  const fileChanges: ClaudeFileChange[] = [];
+  const pendingFileChanges = new Map<string, ClaudeFileChange>();
+  let currentTurnId = `${id}:initial`;
+  let cwd = "";
+  let title = "";
+  let customTitle = "";
+  let preview = "";
+  let model: string | undefined;
+  let createdAt = modifiedAt;
+  let updatedAt = modifiedAt;
+
+  for (const [index, record] of records.entries()) {
+    const time = timestamp(record.timestamp);
+    if (time !== null) {
+      createdAt = Math.min(createdAt, time);
+      updatedAt = Math.max(updatedAt, time);
+    }
+    if (record.cwd) cwd = record.cwd;
+    if (record.aiTitle) title = record.aiTitle.trim();
+    if (record.customTitle) customTitle = record.customTitle.trim();
+    if (record.message?.model) model = record.message.model;
+
+    const text = contentText(record.message?.content);
+    const queuedPrompt =
+      record.type === "attachment" &&
+      record.attachment?.type === "queued_command" &&
+      record.attachment.commandMode === "prompt"
+        ? contentText(record.attachment.prompt)
+        : "";
+    const userText = queuedPrompt || text || imageOnlyUserText(record.message?.content);
+    const actualUser =
+      queuedPrompt.length > 0 ||
+      (record.type === "user" &&
+        !record.toolUseResult &&
+        !record.isCompactSummary &&
+        !record.isMeta &&
+        !record.sourceToolUseID &&
+        record.promptSource !== "system" &&
+        (!record.origin?.kind || record.origin.kind === "human") &&
+        Boolean(userText));
+    if (actualUser) {
+      currentTurnId = record.uuid ?? `${id}:turn:${index}`;
+      if (!preview) preview = userText;
+      messages.push({
+        id: record.uuid ?? `${id}:user:${index}`,
+        turnId: currentTurnId,
+        role: "user",
+        label: "You",
+        text: userText,
+        timestamp: time,
+      });
+      continue;
+    }
+
+    if (record.type !== "assistant" || !Array.isArray(record.message?.content)) {
+      if (Array.isArray(record.message?.content)) {
+        for (const block of record.message.content) {
+          if (block.type !== "tool_result" || typeof block.tool_use_id !== "string") continue;
+          const change = pendingFileChanges.get(block.tool_use_id);
+          if (change && block.is_error !== true) fileChanges.push(change);
+          pendingFileChanges.delete(block.tool_use_id);
+        }
+      }
+      continue;
+    }
+    if (text) {
+      messages.push({
+        id: record.uuid ?? `${id}:assistant:${index}`,
+        turnId: currentTurnId,
+        role: "assistant",
+        label: "Claude",
+        text,
+        timestamp: time,
+      });
+    }
+    for (const block of record.message.content) {
+      if (block.type === "thinking") {
+        activities.push({ turnId: currentTurnId, label: "Reasoning" });
+        continue;
+      }
+      if (block.type !== "tool_use") continue;
+      const name = typeof block.name === "string" ? block.name : "Tool call";
+      activities.push({ turnId: currentTurnId, label: name });
+      const change = fileChange(currentTurnId, name, block.input);
+      if (change && typeof block.id === "string") pendingFileChanges.set(block.id, change);
+    }
+  }
+
+  const fallbackTitle = preview.split("\n")[0].trim() || "Untitled Claude session";
+  return {
+    id,
+    filePath,
+    title: customTitle || title || fallbackTitle,
+    preview,
+    cwd: cwd || homedir(),
+    createdAt,
+    updatedAt,
+    status:
+      active || raygentRunning.has(id) ? { type: "active", activeFlags: [] } : { type: "idle" },
+    model,
+    messages: messages.reverse().slice(0, MAX_MESSAGES),
+    activities: activities.slice(-MAX_ACTIVITIES),
+    fileChanges: fileChanges.slice(-MAX_FILE_CHANGES),
+  };
+}
+
+async function walk(directory: string): Promise<string[]> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const nested = await Promise.all(
+    entries.map(async (entry) => {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "subagents") return [];
+        return walk(path);
+      }
+      return entry.isFile() && entry.name.endsWith(".jsonl") ? [path] : [];
+    }),
+  );
+  return nested.flat();
+}
+
+type ClaudeSession = {
+  pid?: number;
+  sessionId?: string;
+  procStart?: string;
+};
+
+async function liveClaudeSessionIds(): Promise<Set<string>> {
+  let names: string[];
+  try {
+    names = await readdir(CLAUDE_SESSIONS);
+  } catch {
+    return new Set();
+  }
+  const active = new Set<string>();
+  await Promise.all(
+    names
+      .filter((name) => name.endsWith(".json"))
+      .map(async (name) => {
+        try {
+          const session = JSON.parse(
+            await readFile(join(CLAUDE_SESSIONS, name), "utf8"),
+          ) as ClaudeSession;
+          if (!session.pid || !session.sessionId) return;
+          if (!session.procStart) {
+            try {
+              process.kill(session.pid, 0);
+              active.add(session.sessionId);
+            } catch (cause) {
+              if ((cause as NodeJS.ErrnoException).code === "EPERM") active.add(session.sessionId);
+            }
+            return;
+          }
+          const { stdout } = await execFileAsync("/bin/ps", [
+            "-p",
+            String(session.pid),
+            "-o",
+            "lstart=",
+          ]);
+          if (stdout.trim() === session.procStart.trim()) active.add(session.sessionId);
+        } catch {
+          // Stale or concurrently removed session record.
+        }
+      }),
+  );
+  return active;
+}
+
+async function readRecentRecords(filePath: string, size: number): Promise<ClaudeHistoryRecord[]> {
+  const length = Math.min(size, MAX_HISTORY_BYTES);
+  const start = size - length;
+  const handle = await openFile(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, start);
+    let text = buffer.toString("utf8");
+    if (start > 0) {
+      const firstNewline = text.indexOf("\n");
+      text = firstNewline === -1 ? "" : text.slice(firstNewline + 1);
+    }
+    return text
+      .split("\n")
+      .filter(Boolean)
+      .slice(-MAX_HISTORY_RECORDS)
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line) as ClaudeHistoryRecord];
+        } catch {
+          return [];
+        }
+      });
+  } finally {
+    await handle.close();
+  }
+}
+
+async function parseFile(filePath: string, activeIds: Set<string>): Promise<ClaudeThread> {
+  const info = await stat(filePath);
+  const cached = cache.get(filePath);
+  if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+    return {
+      ...cached.thread,
+      status:
+        activeIds.has(cached.thread.id) || raygentRunning.has(cached.thread.id)
+          ? { type: "active", activeFlags: [] }
+          : { type: "idle" },
+    };
+  }
+  const records = await readRecentRecords(filePath, info.size);
+  const id = records.find((record) => record.sessionId)?.sessionId ?? basename(filePath, ".jsonl");
+  const thread = parseClaudeHistory(records, filePath, info.mtimeMs / 1_000, activeIds.has(id));
+  cache.set(filePath, { mtimeMs: info.mtimeMs, size: info.size, thread });
+  return thread;
+}
+
+export async function loadClaudeThreads(limit: number): Promise<ClaudeThread[]> {
+  const [files, activeIds] = await Promise.all([walk(CLAUDE_PROJECTS), liveClaudeSessionIds()]);
+  const candidates = (
+    await Promise.all(
+      files.map(async (filePath) => {
+        try {
+          return [{ filePath, info: await stat(filePath) }];
+        } catch {
+          return [];
+        }
+      }),
+    )
+  ).flat();
+  const threads: ClaudeThread[] = [];
+  for (const { filePath } of candidates
+    .sort((left, right) => right.info.mtimeMs - left.info.mtimeMs)
+    .slice(0, limit)) {
+    try {
+      threads.push(await parseFile(filePath, activeIds));
+    } catch {
+      // History can be removed while Claude cleanup runs. Keep the remaining sessions.
+    }
+  }
+  return threads;
+}
+
+export async function loadClaudeThread(filePath: string): Promise<ClaudeThread> {
+  return parseFile(filePath, await liveClaudeSessionIds());
+}
+
+export async function isClaudeSessionLive(sessionId: string): Promise<boolean> {
+  return (await liveClaudeSessionIds()).has(sessionId);
+}
+
+export function claudeConfigDir(): string | undefined {
+  return process.env.CLAUDE_CONFIG_DIR ? CLAUDE_ROOT : undefined;
+}
+
+export function setRaygentClaudeRunning(sessionId: string, running: boolean): void {
+  if (running) raygentRunning.add(sessionId);
+  else raygentRunning.delete(sessionId);
+}
+
+export function claudeFileStats(thread: ClaudeThread, turnId: string) {
+  const paths = new Set<string>();
+  let additions = 0;
+  let deletions = 0;
+  let lineCountsKnown = true;
+  for (const change of thread.fileChanges) {
+    if (change.turnId !== turnId) continue;
+    paths.add(change.path);
+    additions += change.additions;
+    deletions += change.deletions;
+    lineCountsKnown &&= change.lineCountsKnown;
+  }
+  return { files: paths.size, additions, deletions, lineCountsKnown };
+}
+
+export function renderClaudeActivity(thread: ClaudeThread): string {
+  const blocks = thread.activities.map((activity) => `- ${activity.label}`);
+  return [
+    "# Hidden activity",
+    "> Claude Code reasoning and tool calls stay out of the chat feed.",
+    blocks.length ? blocks.join("\n") : "_No hidden activity._",
+  ].join("\n\n");
+}

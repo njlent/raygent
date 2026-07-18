@@ -139,18 +139,33 @@ export class AppServerClient extends EventEmitter {
     this.write({ id, result });
   }
 
-  async listThreads(limit: number, includeSubagents: boolean): Promise<CodexThread[]> {
-    const response = await this.request<ThreadListResponse>("thread/list", {
-      limit,
-      sortKey: "updated_at",
-      sortDirection: "desc",
-      archived: false,
-      sourceKinds: includeSubagents
-        ? [...INTERACTIVE_SOURCES, ...SUBAGENT_SOURCES]
-        : INTERACTIVE_SOURCES,
-      useStateDbOnly: true,
-    });
-    return response.data;
+  async listThreads(
+    limit: number,
+    includeSubagents: boolean,
+    sourceKinds?: string[],
+    includeArchived = true,
+  ): Promise<CodexThread[]> {
+    const sources =
+      sourceKinds ??
+      (includeSubagents ? [...INTERACTIVE_SOURCES, ...SUBAGENT_SOURCES] : INTERACTIVE_SOURCES);
+    const list = async (archived: boolean) => {
+      const response = await this.request<ThreadListResponse>("thread/list", {
+        limit,
+        sortKey: "updated_at",
+        sortDirection: "desc",
+        archived,
+        sourceKinds: sources,
+        useStateDbOnly: true,
+      });
+      return response.data.map((thread) => ({ ...thread, archived }));
+    };
+    const [current, archived] = await Promise.all([
+      list(false),
+      includeArchived ? list(true) : Promise.resolve([]),
+    ]);
+    return [...current, ...archived]
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+      .slice(0, limit);
   }
 
   async readThread(threadId: string): Promise<CodexThread> {

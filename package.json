@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "raygent",
   "title": "raygent",
-  "description": "View and control Codex desktop threads from Raycast",
+  "description": "View and control Codex and Claude Code threads from Raycast",
   "icon": "icon.png",
   "author": "njlent",
   "platforms": [
@@ -17,9 +17,30 @@
   "commands": [
     {
       "name": "threads",
-      "title": "Codex Threads",
-      "subtitle": "Live thread control",
-      "description": "Browse, watch, and interact with Codex threads",
+      "title": "raygent",
+      "subtitle": "All agent threads",
+      "description": "Browse Codex App, Codex CLI, and Claude Code threads together",
+      "mode": "view"
+    },
+    {
+      "name": "codex-app",
+      "title": "Codex App Threads",
+      "subtitle": "Desktop tasks",
+      "description": "Browse and control Codex desktop app threads",
+      "mode": "view"
+    },
+    {
+      "name": "codex-cli",
+      "title": "Codex CLI Threads",
+      "subtitle": "Terminal sessions",
+      "description": "Browse and continue current and past Codex CLI sessions",
+      "mode": "view"
+    },
+    {
+      "name": "claude-code",
+      "title": "Claude Code Threads",
+      "subtitle": "Terminal sessions",
+      "description": "Browse and continue current and past Claude Code sessions",
       "mode": "view"
     }
   ],
@@ -31,6 +52,14 @@
       "type": "textfield",
       "required": false,
       "placeholder": "/Applications/ChatGPT.app/Contents/Resources/codex"
+    },
+    {
+      "name": "claudeExecutable",
+      "title": "Claude Code Executable",
+      "description": "Optional path to the Claude Code binary. Common install locations are detected automatically.",
+      "type": "textfield",
+      "required": false,
+      "placeholder": "~/.local/bin/claude"
     },
     {
       "name": "threadLimit",

@@ -8,6 +8,8 @@ import type {
 } from "./types";
 import { AppServerClient, getAppServer } from "./app-server-client";
 import { DesktopIpcClient, getDesktopIpc } from "./desktop-ipc-client";
+import { findCodexExecutable } from "./app-server-client";
+import { openTerminalCommand } from "../agents/terminal";
 
 export type ControllerClients = {
   appServer: AppServerClient;
@@ -69,4 +71,12 @@ export function respondToAppServerApproval(
   decision: "accept" | "acceptForSession" | "decline" | "cancel",
 ): void {
   appServer.respond(requestId, { decision });
+}
+
+export async function resumeCodexInTerminal(
+  thread: CodexThread,
+  preferences: Pick<Preferences, "codexExecutable">,
+): Promise<void> {
+  const executable = await findCodexExecutable(preferences.codexExecutable);
+  await openTerminalCommand(executable, ["resume", thread.id], thread.cwd);
 }

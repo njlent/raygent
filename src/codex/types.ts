@@ -61,6 +61,7 @@ export type CodexThread = {
   name: string | null;
   modelProvider: string;
   turns: Turn[];
+  archived?: boolean;
 };
 
 export type ThreadListResponse = {
@@ -128,6 +129,7 @@ export type LiveThread = {
 
 export type Preferences = {
   codexExecutable?: string;
+  claudeExecutable?: string;
   threadLimit: string;
   includeSubagents?: boolean;
 };

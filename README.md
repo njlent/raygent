@@ -1,12 +1,15 @@
 # raygent
 
-Native macOS Raycast control surface for the Codex desktop app.
+Native macOS Raycast control surface for Codex App, Codex CLI, and Claude Code.
 
-raygent keeps the fast, keyboard-first shape of Raycast while exposing the useful parts of a Codex task: recent threads, live state, streaming work, messages, approvals, and handoff to the full app.
+raygent keeps the fast, keyboard-first shape of Raycast while exposing current and past coding-agent threads, live state, messages, file totals, replies, and native handoff.
 
 ## What works in v1
 
-- Browse and search recent Codex threads.
+- Use **raygent** for one unified list, or open dedicated **Codex App Threads**, **Codex CLI Threads**, and **Claude Code Threads** commands.
+- Browse and search current, past, and archived Codex threads plus local Claude Code history.
+- Sort every thread list strictly by last-updated date, newest first.
+- Identify every unified-list source using the far-right Codex or Claude icon; Codex always uses the Codex mark.
 - See live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states with distinct icons and colors.
 - Open a thread inside Raycast as a newest-first chat feed that updates live without moving your selection.
 - Reply from the chat search field with Return, or open the multiline composer with Command-Return.
@@ -18,12 +21,15 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing the usefu
 - Answer Codex user-input questions.
 - Open the same thread in the Codex desktop app with `codex://threads/{id}`.
 - Fall back to the Codex app-server for history and threads not currently owned by the desktop app.
+- Resume Codex CLI and Claude Code sessions in Terminal.
+- Send prompts to idle Claude Code sessions from Raycast using its persisted session ID.
 
 ## Requirements
 
 - macOS
 - [Raycast](https://www.raycast.com/) with extension development enabled
 - The current Codex desktop app at `/Applications/ChatGPT.app`, or a compatible `codex` CLI
+- Claude Code for Claude session replies and Terminal resume; history browsing works from `~/.claude/projects`
 - Node.js 22.22.2 or newer for development
 
 Windows is intentionally excluded from the v1 manifest. Its transport and sandbox behavior can be added after the macOS experience is finished.
@@ -35,7 +41,7 @@ npm install
 npm run dev
 ```
 
-Open Raycast and run **Codex Threads**. `npm run dev` imports the extension and keeps it hot-reloaded.
+Open Raycast and run **raygent**. `npm run dev` imports all four commands and keeps them hot-reloaded.
 
 If Codex is installed somewhere unusual, set **Codex Executable** in Raycast → Extensions → raygent. The default lookup order is:
 
@@ -43,12 +49,21 @@ If Codex is installed somewhere unusual, set **Codex Executable** in Raycast →
 2. `/Applications/ChatGPT.app/Contents/Resources/codex`
 3. Common Homebrew and system CLI locations
 
+Claude Code lookup order:
+
+1. Configured **Claude Code Executable** preference
+2. `~/.local/bin/claude`
+3. Common Homebrew and system CLI locations
+
+Claude history and Terminal resume honor `CLAUDE_CONFIG_DIR` when set.
+
 ## Architecture
 
-raygent uses two local transports:
+raygent uses three local transports:
 
 - **Codex app-server JSON-RPC** provides typed thread listing, persisted history, idle-thread resume, and a message/turn protocol.
 - **Codex desktop IPC** attaches as a follower to threads currently owned by the desktop app. It receives snapshots and patches, then routes steering, interruption, approvals, and user input back to the owner.
+- **Claude Code JSONL history** provides local session discovery, titles, chat messages, models, hidden tool activity, and Edit/Write file totals. Idle sessions resume through the installed Claude Code CLI.
 
 The desktop IPC bridge is deliberately isolated in [`src/codex/desktop-ipc-client.ts`](src/codex/desktop-ipc-client.ts). It verifies that the local Unix socket belongs to the current user. No account tokens or credentials are read, stored, or forwarded.
 
@@ -68,4 +83,7 @@ npm run build
 
 - Local macOS threads only; remote hosts and Windows are later work.
 - Text prompts and question answers only; composing new image/file attachments is not in v1.
+- Claude Code sessions active in another terminal are read-only in Raycast to avoid concurrent writers; resume them in Terminal to interact.
+- Claude replies sent inside Raycast use Claude Code's `acceptEdits` permission mode. Resume in Terminal for commands requiring interactive approval.
+- Claude file totals come from recorded `Edit` and `Write` tool calls. Exact line totals appear for `Edit`; `Write` and shell-driven changes cannot provide reliable line deltas.
 - A Raycast Store profile handle must be set in `author` before publication. The current manifest keeps the repository owner's intended handle.
