@@ -3,7 +3,7 @@
   "name": "raygent",
   "title": "raygent",
   "description": "View and control Codex and Claude Code threads from Raycast",
-  "icon": "icon.png",
+  "icon": "icon_prism-big.png",
   "author": "njlent",
   "platforms": [
     "macOS"
@@ -20,6 +20,7 @@
       "title": "raygent",
       "subtitle": "All agent threads",
       "description": "Browse Codex App, Codex CLI, and Claude Code threads together",
+      "icon": "icon_prism-big.png",
       "mode": "view"
     },
     {
@@ -27,6 +28,7 @@
       "title": "Codex App Threads",
       "subtitle": "Desktop tasks",
       "description": "Browse and control Codex desktop app threads",
+      "icon": "icon_codex.png",
       "mode": "view"
     },
     {
@@ -34,6 +36,7 @@
       "title": "Codex CLI Threads",
       "subtitle": "Terminal sessions",
       "description": "Browse and continue current and past Codex CLI sessions",
+      "icon": "icon_codex.png",
       "mode": "view"
     },
     {
@@ -41,6 +44,7 @@
       "title": "Claude Code Threads",
       "subtitle": "Terminal sessions",
       "description": "Browse and continue current and past Claude Code sessions",
+      "icon": "icon_claude.png",
       "mode": "view"
     }
   ],
