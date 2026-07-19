@@ -1,6 +1,7 @@
 import {
   Action,
   ActionPanel,
+  Clipboard,
   Color,
   Detail,
   Icon,
@@ -8,6 +9,7 @@ import {
   List,
   Toast,
   open,
+  showHUD,
   showToast,
 } from "@raycast/api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -31,6 +33,7 @@ import {
 } from "./codex/controller";
 import type { AgentSource } from "./agents/source";
 import {
+  type ChatMessage,
   conversationMessages,
   fileChangeStats,
   hiddenActivityCount,
@@ -55,6 +58,53 @@ import {
   type RepositoryContext,
 } from "./agents/repository";
 import { approvalDetails, type ApprovalDetails } from "./codex/approval";
+
+function CodexActivityInspector(props: { thread: CodexThread; live?: LiveThread }) {
+  const markdown = useMemo(
+    () => renderHiddenActivityMarkdown(props.thread, props.live),
+    [props.live, props.thread],
+  );
+  return (
+    <Detail
+      navigationTitle="Activity Inspector"
+      markdown={markdown}
+      actions={
+        <ActionPanel>
+          <Action.CopyToClipboard title="Copy Activity Report" content={markdown} />
+        </ActionPanel>
+      }
+    />
+  );
+}
+
+function CodexHandoffTarget(props: {
+  thread: CodexThread;
+  surface: Extract<AgentSource, "codex-app" | "codex-cli">;
+  messages: ChatMessage[];
+  repository: RepositoryContext | null | undefined;
+}) {
+  const prompt = useMemo(
+    () =>
+      handoffPrompt({
+        title: threadTitle(props.thread),
+        source: props.surface === "codex-app" ? "Codex App" : "Codex CLI",
+        cwd: props.thread.cwd,
+        messages: props.messages,
+        repository: props.repository,
+      }),
+    [props.messages, props.repository, props.surface, props.thread],
+  );
+  return (
+    <NewTaskForm
+      defaults={{
+        source: "claude",
+        cwd: props.thread.cwd,
+        prompt,
+        name: `${threadTitle(props.thread)} handoff`,
+      }}
+    />
+  );
+}
 
 export function ThreadDetail(props: {
   initialThread: CodexThread;
@@ -177,32 +227,29 @@ export function ThreadDetail(props: {
   const activeTurnId = latestActiveTurnId(thread, live);
   const messages = useMemo(() => conversationMessages(thread, live), [thread, live]);
   const hiddenCount = useMemo(() => hiddenActivityCount(thread, live), [thread, live]);
-  const hiddenMarkdown = useMemo(() => renderHiddenActivityMarkdown(thread, live), [thread, live]);
   const latestMessageId = messages[0]?.id;
   const model = live?.state.latestModel;
-  const exportMarkdown = useMemo(
-    () =>
-      exportThreadMarkdown({
-        title: threadTitle(thread),
-        source: surface === "codex-app" ? "Codex App" : "Codex CLI",
-        cwd: thread.cwd,
-        messages,
-        repository,
-      }),
-    [messages, repository, surface, thread],
-  );
-  const handoff = useMemo(
-    () =>
-      handoffPrompt({
-        title: threadTitle(thread),
-        source: surface === "codex-app" ? "Codex App" : "Codex CLI",
-        cwd: thread.cwd,
-        messages,
-        repository,
-      }),
-    [messages, repository, surface, thread],
-  );
   const latestAssistant = messages.find((message) => message.role === "assistant");
+
+  function exportOptions() {
+    return {
+      title: threadTitle(thread),
+      source: surface === "codex-app" ? "Codex App" : "Codex CLI",
+      cwd: thread.cwd,
+      messages,
+      repository,
+    };
+  }
+
+  async function copyThreadMarkdown() {
+    await Clipboard.copy(exportThreadMarkdown(exportOptions()));
+    await showHUD("Copied thread Markdown");
+  }
+
+  async function copyHandoffPrompt() {
+    await Clipboard.copy(handoffPrompt(exportOptions()));
+    await showHUD("Copied handoff prompt");
+  }
 
   async function sendMessage(text: string, attachments: string[] = []) {
     if (!clients) throw new Error("Codex connection is not ready");
@@ -512,20 +559,7 @@ export function ThreadDetail(props: {
             <Action.Push
               title={`Inspect Activity (${hiddenCount})`}
               icon={Icon.Eye}
-              target={
-                <Detail
-                  navigationTitle="Activity Inspector"
-                  markdown={hiddenMarkdown}
-                  actions={
-                    <ActionPanel>
-                      <Action.CopyToClipboard
-                        title="Copy Activity Report"
-                        content={hiddenMarkdown}
-                      />
-                    </ActionPanel>
-                  }
-                />
-              }
+              target={<CodexActivityInspector thread={thread} live={live} />}
             />
           ) : null}
           <Action
@@ -572,13 +606,11 @@ export function ThreadDetail(props: {
             title="Hand off to Claude Code"
             icon="claude.svg"
             target={
-              <NewTaskForm
-                defaults={{
-                  source: "claude",
-                  cwd: thread.cwd,
-                  prompt: handoff,
-                  name: `${threadTitle(thread)} handoff`,
-                }}
+              <CodexHandoffTarget
+                thread={thread}
+                surface={surface}
+                messages={messages}
+                repository={repository}
               />
             }
           />
@@ -588,8 +620,12 @@ export function ThreadDetail(props: {
               content={latestAssistant.text}
             />
           ) : null}
-          <Action.CopyToClipboard title="Copy Thread as Markdown" content={exportMarkdown} />
-          <Action.CopyToClipboard title="Copy Handoff Prompt" content={handoff} />
+          <Action
+            title="Copy Thread as Markdown"
+            icon={Icon.Clipboard}
+            onAction={copyThreadMarkdown}
+          />
+          <Action title="Copy Handoff Prompt" icon={Icon.Clipboard} onAction={copyHandoffPrompt} />
         </ActionPanel.Section>
       </ActionPanel>
     );

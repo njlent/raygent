@@ -1,12 +1,14 @@
 import {
   Action,
   ActionPanel,
+  Clipboard,
   Color,
   Detail,
   Icon,
   Keyboard,
   List,
   Toast,
+  showHUD,
   showToast,
 } from "@raycast/api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -30,6 +32,48 @@ import {
   renderRepositoryMarkdown,
   type RepositoryContext,
 } from "../agents/repository";
+
+function ClaudeActivityInspector(props: { thread: ClaudeThread }) {
+  const markdown = useMemo(() => renderClaudeActivity(props.thread), [props.thread]);
+  return (
+    <Detail
+      navigationTitle="Activity Inspector"
+      markdown={markdown}
+      actions={
+        <ActionPanel>
+          <Action.CopyToClipboard title="Copy Activity Report" content={markdown} />
+        </ActionPanel>
+      }
+    />
+  );
+}
+
+function ClaudeHandoffTarget(props: {
+  thread: ClaudeThread;
+  repository: RepositoryContext | null | undefined;
+}) {
+  const prompt = useMemo(
+    () =>
+      handoffPrompt({
+        title: props.thread.title,
+        source: "Claude Code",
+        cwd: props.thread.cwd,
+        messages: props.thread.messages,
+        repository: props.repository,
+      }),
+    [props.repository, props.thread],
+  );
+  return (
+    <NewTaskForm
+      defaults={{
+        source: "codex-app",
+        cwd: props.thread.cwd,
+        prompt,
+        name: `${props.thread.title} handoff`,
+      }}
+    />
+  );
+}
 
 export function ClaudeThreadDetail(props: {
   initialThread: ClaudeThread;
@@ -83,30 +127,27 @@ export function ClaudeThreadDetail(props: {
 
   const status = presentStatus(thread.status);
   const working = thread.status.type === "active";
-  const hiddenMarkdown = useMemo(() => renderClaudeActivity(thread), [thread]);
-  const exportMarkdown = useMemo(
-    () =>
-      exportThreadMarkdown({
-        title: thread.title,
-        source: "Claude Code",
-        cwd: thread.cwd,
-        messages: thread.messages,
-        repository,
-      }),
-    [repository, thread],
-  );
-  const handoff = useMemo(
-    () =>
-      handoffPrompt({
-        title: thread.title,
-        source: "Claude Code",
-        cwd: thread.cwd,
-        messages: thread.messages,
-        repository,
-      }),
-    [repository, thread],
-  );
   const latestAssistant = thread.messages.find((message) => message.role === "assistant");
+
+  function exportOptions() {
+    return {
+      title: thread.title,
+      source: "Claude Code",
+      cwd: thread.cwd,
+      messages: thread.messages,
+      repository,
+    };
+  }
+
+  async function copyThreadMarkdown() {
+    await Clipboard.copy(exportThreadMarkdown(exportOptions()));
+    await showHUD("Copied thread Markdown");
+  }
+
+  async function copyHandoffPrompt() {
+    await Clipboard.copy(handoffPrompt(exportOptions()));
+    await showHUD("Copied handoff prompt");
+  }
 
   async function sendMessage(text: string, attachments: string[] = []) {
     if (working && !runRef.current) {
@@ -204,20 +245,7 @@ export function ClaudeThreadDetail(props: {
             <Action.Push
               title={`Inspect Activity (${thread.activities.length})`}
               icon={Icon.Eye}
-              target={
-                <Detail
-                  navigationTitle="Activity Inspector"
-                  markdown={hiddenMarkdown}
-                  actions={
-                    <ActionPanel>
-                      <Action.CopyToClipboard
-                        title="Copy Activity Report"
-                        content={hiddenMarkdown}
-                      />
-                    </ActionPanel>
-                  }
-                />
-              }
+              target={<ClaudeActivityInspector thread={thread} />}
             />
           ) : null}
           <Action
@@ -259,16 +287,7 @@ export function ClaudeThreadDetail(props: {
           <Action.Push
             title="Hand off to Codex"
             icon="codex.png"
-            target={
-              <NewTaskForm
-                defaults={{
-                  source: "codex-app",
-                  cwd: thread.cwd,
-                  prompt: handoff,
-                  name: `${thread.title} handoff`,
-                }}
-              />
-            }
+            target={<ClaudeHandoffTarget thread={thread} repository={repository} />}
           />
           {latestAssistant ? (
             <Action.CopyToClipboard
@@ -276,8 +295,12 @@ export function ClaudeThreadDetail(props: {
               content={latestAssistant.text}
             />
           ) : null}
-          <Action.CopyToClipboard title="Copy Thread as Markdown" content={exportMarkdown} />
-          <Action.CopyToClipboard title="Copy Handoff Prompt" content={handoff} />
+          <Action
+            title="Copy Thread as Markdown"
+            icon={Icon.Clipboard}
+            onAction={copyThreadMarkdown}
+          />
+          <Action title="Copy Handoff Prompt" icon={Icon.Clipboard} onAction={copyHandoffPrompt} />
         </ActionPanel.Section>
       </ActionPanel>
     );

@@ -31,7 +31,7 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 - See live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states with distinct icons and colors that remain stable when selection moves to another row.
 - Open a thread inside Raycast as a newest-first chat feed that updates live without moving your selection.
 - Reply from the chat search field with Return, or open the multiline composer with Command-Return.
-- Keep tool activity out of the conversation while retaining an on-demand hidden activity summary.
+- Keep tool activity out of the conversation while retaining a lazy, memory-bounded hidden activity summary.
 - See Codex-style file totals with files changed, additions, and deletions in the information pane.
 - Send a new message to an idle thread or steer a running turn.
 - Stop the current turn.

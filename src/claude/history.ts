@@ -18,6 +18,10 @@ const MAX_HISTORY_RECORDS = 5_000;
 const MAX_MESSAGES = 200;
 const MAX_MESSAGE_CHARS = 20_000;
 const MAX_ACTIVITIES = 1_000;
+const MAX_ACTIVITY_DETAIL_CHARS = 20_000;
+const MAX_ACTIVITY_REPORT_ITEMS = 200;
+const MAX_ACTIVITY_REPORT_BODY_CHARS = 400_000;
+const MAX_ACTIVITY_REPORT_FILES = 100;
 const MAX_FILE_CHANGES = 1_000;
 
 type CacheEntry = { mtimeMs: number; size: number; thread: ClaudeThread };
@@ -45,6 +49,12 @@ function contentText(content: string | Array<Record<string, unknown>> | undefine
     .join("\n\n")
     .trim()
     .slice(0, MAX_MESSAGE_CHARS);
+}
+
+function activityDetail(value: string): string {
+  return value.length <= MAX_ACTIVITY_DETAIL_CHARS
+    ? value
+    : `${value.slice(0, MAX_ACTIVITY_DETAIL_CHARS)}\n… [truncated]`;
 }
 
 function splitLines(value: unknown): string[] {
@@ -263,7 +273,7 @@ export function parseClaudeHistory(
           turnId: currentTurnId,
           label: "Reasoning",
           kind: "reasoning",
-          detail: typeof block.thinking === "string" ? block.thinking : undefined,
+          detail: typeof block.thinking === "string" ? activityDetail(block.thinking) : undefined,
         });
         continue;
       }
@@ -273,7 +283,7 @@ export function parseClaudeHistory(
         turnId: currentTurnId,
         label: name,
         kind: "tool",
-        detail: block.input ? JSON.stringify(block.input, null, 2) : undefined,
+        detail: block.input ? activityDetail(JSON.stringify(block.input, null, 2)) : undefined,
       });
       const change = fileChange(currentTurnId, name, block.input);
       if (change && typeof block.id === "string") pendingFileChanges.set(block.id, change);
@@ -524,25 +534,37 @@ export function claudeFileStats(thread: ClaudeThread, turnId: string) {
 }
 
 export function renderClaudeActivity(thread: ClaudeThread): string {
-  const blocks = thread.activities.map((activity) =>
-    [
-      `### ${activity.label}`,
-      activity.detail
-        ? activity.kind === "tool"
-          ? `\`\`\`json\n${activity.detail}\n\`\`\``
-          : activity.detail
-        : null,
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
-  );
-  const files = thread.fileChanges.map(
-    (change) =>
-      `- \`${change.path}\` · ${change.lineCountsKnown ? `+${change.additions} −${change.deletions}` : "changed"}`,
-  );
+  const blocks: string[] = [];
+  let bodyLength = 0;
+  for (
+    let index = thread.activities.length - 1;
+    index >= 0 && blocks.length < MAX_ACTIVITY_REPORT_ITEMS;
+    index -= 1
+  ) {
+    const activity = thread.activities[index];
+    const detail = activity.detail
+      ? activity.kind === "tool"
+        ? `\`\`\`json\n${activityDetail(activity.detail)}\n\`\`\``
+        : activityDetail(activity.detail)
+      : null;
+    const block = [`### ${activity.label.slice(0, 200)}`, detail].filter(Boolean).join("\n\n");
+    const projected = bodyLength + (blocks.length ? 9 : 0) + block.length;
+    if (projected > MAX_ACTIVITY_REPORT_BODY_CHARS) break;
+    blocks.push(block);
+    bodyLength = projected;
+  }
+  const files = thread.fileChanges
+    .slice(-MAX_ACTIVITY_REPORT_FILES)
+    .map(
+      (change) =>
+        `- \`${change.path.slice(0, 500)}\` · ${change.lineCountsKnown ? `+${change.additions} −${change.deletions}` : "changed"}`,
+    );
+  const omitted = blocks.length < thread.activities.length;
   return [
     "# Activity inspector",
-    "> Claude Code reasoning, tool inputs, and recorded file changes.",
+    omitted
+      ? `> Showing the latest ${blocks.length} of ${thread.activities.length} hidden events. Large details are truncated for memory safety.`
+      : "> Claude Code reasoning, tool inputs, and recorded file changes.",
     files.length ? `## Files\n\n${files.join("\n")}` : null,
     blocks.length ? blocks.join("\n\n---\n\n") : "_No hidden activity._",
   ]
