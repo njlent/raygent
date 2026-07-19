@@ -37,7 +37,7 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 - Stop the current turn.
 - Open any thread with Return, then review commands, reasons, permission details, and normal thread metadata in its visible approval row before approving; `Command-Shift-A` remains available as an optional shortcut.
 - Answer Codex user-input questions.
-- Monitor every working or attention-blocked task from the menu-bar Attention Center with state icons and project labels, optionally retain the last 3–10 active tasks, and open any item directly inside raygent.
+- Monitor every working or attention-blocked task from the project-grouped menu-bar Attention Center with written state/source labels and state icons, optionally retain the last 3–10 active tasks, and open any item directly inside raygent.
 - Inspect command output, tool inputs, reasoning summaries, changed files, and Codex diffs.
 - Stream Claude Code responses while a Raycast-started turn is running.
 - Export a transcript, copy a focused handoff prompt, or start the handoff in the other agent.

@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   effectiveAttentionStatus,
+  groupAttentionEntriesByProject,
   selectAttentionEntries,
   updateRecentActivity,
   type RecentActivity,
@@ -317,6 +318,7 @@ export default function AttentionCenterCommand() {
 
   if (!enabled) return null;
   const selected = selectAttentionEntries(entries, recentActivity, recentCount);
+  const projectGroups = groupAttentionEntriesByProject([...selected.active, ...selected.recent]);
   const attentionCount = selected.active.filter((entry) => needsAttention(entry.status)).length;
   const visibleError = [connectionError, error].filter(Boolean).join(" · ");
   const menuBarIcon = attentionCount
@@ -335,13 +337,12 @@ export default function AttentionCenterCommand() {
 
   function renderEntry(entry: AttentionEntry) {
     const status = presentStatus(entry.status);
-    const project = entry.cwd.split("/").filter(Boolean).at(-1) ?? entry.cwd;
     return (
       <MenuBarExtra.Item
         key={entry.key}
         title={entry.title}
-        subtitle={project}
-        tooltip={`${sourceLabel(entry.source)} · ${entry.cwd}`}
+        subtitle={`${status.label} · ${sourceLabel(entry.source)}`}
+        tooltip={entry.cwd}
         icon={{ source: status.icon, tintColor: status.color }}
         onAction={() => openEntry(entry)}
       />
@@ -355,22 +356,20 @@ export default function AttentionCenterCommand() {
       tooltip={`${selected.active.length} active · ${attentionCount} need attention`}
       isLoading={isLoading}
     >
-      <MenuBarExtra.Section title={`Active (${selected.active.length})`}>
-        {selected.active.length ? (
-          selected.active.map(renderEntry)
-        ) : (
+      {projectGroups.length ? (
+        projectGroups.map(([cwd, projectEntries]) => (
+          <MenuBarExtra.Section
+            key={cwd}
+            title={`${cwd.split("/").filter(Boolean).at(-1) ?? cwd} (${projectEntries.length})`}
+          >
+            {projectEntries.map(renderEntry)}
+          </MenuBarExtra.Section>
+        ))
+      ) : (
+        <MenuBarExtra.Section>
           <MenuBarExtra.Item title="No active agent tasks" icon={Icon.CheckCircle} />
-        )}
-      </MenuBarExtra.Section>
-      {recentCount ? (
-        <MenuBarExtra.Section title={`Recently Active (${selected.recent.length}/${recentCount})`}>
-          {selected.recent.length ? (
-            selected.recent.map(renderEntry)
-          ) : (
-            <MenuBarExtra.Item title="No recently active tasks yet" icon={Icon.Clock} />
-          )}
         </MenuBarExtra.Section>
-      ) : null}
+      )}
       {visibleError ? (
         <MenuBarExtra.Section>
           <MenuBarExtra.Item

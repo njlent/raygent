@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   effectiveAttentionStatus,
+  groupAttentionEntriesByProject,
   selectAttentionEntries,
   updateRecentActivity,
   type AttentionActivityEntry,
@@ -61,4 +62,23 @@ test("keeps a configurable number of previously active tasks", () => {
     first,
   ]);
   assert.deepEqual(selectAttentionEntries([active, first, second], recent, 0).recent, []);
+});
+
+test("groups visible attention tasks alphabetically by project", () => {
+  const tasks = [
+    { cwd: "/tmp/zeta", key: "zeta" },
+    { cwd: "/tmp/alpha", key: "alpha-1" },
+    { cwd: "/tmp/alpha", key: "alpha-2" },
+  ];
+
+  assert.deepEqual(
+    groupAttentionEntriesByProject(tasks).map(([cwd, entries]) => [
+      cwd,
+      entries.map((item) => item.key),
+    ]),
+    [
+      ["/tmp/alpha", ["alpha-1", "alpha-2"]],
+      ["/tmp/zeta", ["zeta"]],
+    ],
+  );
 });

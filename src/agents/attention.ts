@@ -60,3 +60,19 @@ export function selectAttentionEntries<T extends AttentionActivityEntry>(
     : [];
   return { active, recent: previous };
 }
+
+export function groupAttentionEntriesByProject<T extends { cwd: string }>(
+  entries: T[],
+): Array<[string, T[]]> {
+  const groups = entries.reduce((result, entry) => {
+    const group = result.get(entry.cwd) ?? [];
+    group.push(entry);
+    result.set(entry.cwd, group);
+    return result;
+  }, new Map<string, T[]>());
+  return [...groups.entries()].sort(([left], [right]) => {
+    const leftName = left.split("/").filter(Boolean).at(-1) ?? left;
+    const rightName = right.split("/").filter(Boolean).at(-1) ?? right;
+    return leftName.localeCompare(rightName) || left.localeCompare(right);
+  });
+}
