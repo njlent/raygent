@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyDesktopPatches, isDesktopThreadFollowed } from "../src/codex/desktop-ipc-client";
+import {
+  applyDesktopPatches,
+  isDesktopThreadFollowed,
+  shouldRetainDesktopFollow,
+} from "../src/codex/desktop-ipc-client";
 import type { DesktopConversationState } from "../src/codex/types";
 
 test("applies Codex desktop object and array patches", () => {
@@ -63,4 +67,10 @@ test("rejects late desktop snapshots after a thread is unfollowed", () => {
   assert.equal(isDesktopThreadFollowed(followed, "current"), true);
   followed.delete("current");
   assert.equal(isDesktopThreadFollowed(followed, "current"), false);
+});
+
+test("retains desktop following only while a task is active", () => {
+  assert.equal(shouldRetainDesktopFollow({ type: "active", activeFlags: [] }), true);
+  assert.equal(shouldRetainDesktopFollow({ type: "idle" }), false);
+  assert.equal(shouldRetainDesktopFollow({ type: "systemError" }), false);
 });

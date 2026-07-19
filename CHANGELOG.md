@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Kept active Codex App task states live after their rows lose focus, without retaining completed snapshots.
 - Fixed Attention Center updates for new approval requests and added direct approval actions and shortcuts in raygent.
 - Enabled unified-list project grouping by default while keeping it configurable.
 - Fixed unified-list memory growth from retaining Codex desktop snapshots after moving selection.

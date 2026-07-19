@@ -28,7 +28,7 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 - Group the unified list by project by default; disable project grouping in extension preferences for one timeline.
 - Sort every thread list strictly by last-updated date, newest first.
 - Identify every unified-list source using the far-right Codex or Claude icon; Codex always uses the Codex mark.
-- See live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states with distinct icons and colors.
+- See live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states with distinct icons and colors, retained while active even when the row is no longer focused.
 - Open a thread inside Raycast as a newest-first chat feed that updates live without moving your selection.
 - Reply from the chat search field with Return, or open the multiline composer with Command-Return.
 - Keep tool activity out of the conversation while retaining an on-demand hidden activity summary.

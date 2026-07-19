@@ -97,6 +97,10 @@ export function isDesktopThreadFollowed(
   return (followedThreads.get(threadId) ?? 0) > 0;
 }
 
+export function shouldRetainDesktopFollow(status?: ThreadStatus): boolean {
+  return status?.type === "active";
+}
+
 export class DesktopIpcClient extends EventEmitter {
   private socket: net.Socket | null = null;
   private buffer = Buffer.alloc(0);

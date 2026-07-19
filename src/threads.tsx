@@ -13,6 +13,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { CodexThread, LiveThread, Preferences, ThreadStatus } from "./codex/types";
+import { shouldRetainDesktopFollow } from "./codex/desktop-ipc-client";
 import type { ControllerClients } from "./codex/controller";
 import { connectController, isApprovalRequest, resumeCodexInTerminal } from "./codex/controller";
 import { effectiveStatus, presentStatus, threadTitle } from "./codex/presentation";
@@ -70,6 +71,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string>();
   const clientsRef = useRef<ControllerClients | undefined>(undefined);
+  const retainedActiveFollows = useRef(new Map<string, () => void>());
   const wantsCodex = props.scope !== "claude-code";
   const wantsClaude = props.scope === "all" || props.scope === "claude-code";
 
@@ -161,7 +163,17 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
     if (!clients?.desktop) return;
     const desktop = clients.desktop;
     const onLiveThread = (live: LiveThread) => {
+      const retain = shouldRetainDesktopFollow(live.state.threadRuntimeStatus);
+      if (retain) {
+        if (!retainedActiveFollows.current.has(live.threadId)) {
+          retainedActiveFollows.current.set(live.threadId, desktop.follow(live.threadId));
+        }
+      }
       setLiveThreads((current) => ({ ...current, [live.threadId]: live }));
+      if (!retain) {
+        retainedActiveFollows.current.get(live.threadId)?.();
+        retainedActiveFollows.current.delete(live.threadId);
+      }
     };
     const onLiveThreadRemoved = (threadId: string) => {
       setLiveThreads((current) => {
@@ -176,6 +188,8 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
     return () => {
       desktop.off("liveThread", onLiveThread);
       desktop.off("liveThreadRemoved", onLiveThreadRemoved);
+      for (const release of retainedActiveFollows.current.values()) release();
+      retainedActiveFollows.current.clear();
     };
   }, [clients]);
 
