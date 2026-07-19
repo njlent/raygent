@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Rebuilt the Attention Center around live active tasks, configurable recent-active history, and direct thread opening inside raygent.
 - Prevented live-thread out-of-memory crashes by generating exports and bounded activity reports only when opened or copied.
 - Expanded approval rows with structured request context and the full thread state, changes, project, Git, model, and transport metadata.
 - Restored Return in the overview to always open a thread instead of approving it.

@@ -20,6 +20,8 @@ type ExtensionPreferences = {
   "attentionCenter": boolean,
   /** Agent Notifications - Notify when tasks need attention, complete, or fail. */
   "attentionNotifications": boolean,
+  /** Recent Active Threads - Number of previously active threads kept in the Attention Center menu. */
+  "attentionRecentCount": "0" | "3" | "5" | "10",
   /** Project Grouping - Group the unified thread list by working directory instead of one timeline. */
   "groupByProject": boolean
 }

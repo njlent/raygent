@@ -6,20 +6,30 @@ import {
   Toast,
   getPreferenceValues,
   launchCommand,
-  open,
   showToast,
 } from "@raycast/api";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { codexThreadSource, sourceIcon, sourceLabel, type AgentSource } from "./agents/source";
-import { AppServerClient } from "./codex/app-server-client";
+import {
+  effectiveAttentionStatus,
+  selectAttentionEntries,
+  updateRecentActivity,
+  type RecentActivity,
+} from "./agents/attention";
+import { codexThreadSource, sourceLabel, type AgentSource } from "./agents/source";
+import { sortNewestFirst } from "./agents/sort";
+import type { ControllerClients } from "./codex/controller";
+import { connectController } from "./codex/controller";
+import { getDesktopIpc } from "./codex/desktop-ipc-client";
 import { presentStatus, threadTitle } from "./codex/presentation";
 import type { CodexThread, Preferences, ThreadStatus } from "./codex/types";
 import { loadClaudeThreads } from "./claude/history";
-import { resumeCodexInTerminal } from "./codex/controller";
-import { resumeClaudeInTerminal } from "./claude/runner";
+import type { ClaudeThread } from "./claude/types";
 
 const STATUS_STORAGE_KEY = "attention-center-statuses-v1";
+const RECENT_STORAGE_KEY = "attention-center-recent-v1";
+const DESKTOP_PROBE_LIMIT = 5;
+const DESKTOP_PROBE_TIMEOUT_MS = 2_000;
 
 type AttentionEntry = {
   key: string;
@@ -27,8 +37,7 @@ type AttentionEntry = {
   title: string;
   source: AgentSource;
   status: ThreadStatus;
-  codex?: CodexThread;
-  claude?: Awaited<ReturnType<typeof loadClaudeThreads>>[number];
+  updatedAt: number;
 };
 
 function statusKey(status: ThreadStatus): string {
@@ -92,66 +101,164 @@ async function notifyTransitions(entries: AttentionEntry[]): Promise<void> {
 }
 
 export default function AttentionCenterCommand() {
-  const preferences = getPreferenceValues<Preferences>();
+  const preferences = useMemo(() => getPreferenceValues<Preferences>(), []);
   const enabled = preferences.attentionCenter !== false;
-  const [entries, setEntries] = useState<AttentionEntry[]>([]);
+  const recentCount = Number(preferences.attentionRecentCount ?? "5");
+  const [clients, setClients] = useState<ControllerClients>();
+  const [codexThreads, setCodexThreads] = useState<CodexThread[]>([]);
+  const [claudeThreads, setClaudeThreads] = useState<ClaudeThread[]>([]);
+  const [desktopStatuses, setDesktopStatuses] = useState<Record<string, ThreadStatus>>({});
+  const [recentActivity, setRecentActivity] = useState<RecentActivity>({});
+  const [recentLoaded, setRecentLoaded] = useState(false);
   const [error, setError] = useState<string>();
+  const [connectionError, setConnectionError] = useState<string>();
   const [isLoading, setIsLoading] = useState(enabled);
+  const followedThreads = useRef(new Map<string, () => void>());
+  const probeTimers = useRef(new Map<string, NodeJS.Timeout>());
+  const desktopProbes = useRef(new Map<string, number>());
+
+  function releaseFollow(threadId: string) {
+    const timer = probeTimers.current.get(threadId);
+    if (timer) clearTimeout(timer);
+    probeTimers.current.delete(threadId);
+    followedThreads.current.get(threadId)?.();
+    followedThreads.current.delete(threadId);
+  }
+
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+
+    void connectController(preferences)
+      .then((value) => {
+        if (!active) return;
+        setConnectionError(undefined);
+        setClients(value);
+      })
+      .catch((cause) => {
+        if (!active) return;
+        setConnectionError(`Codex: ${cause instanceof Error ? cause.message : String(cause)}`);
+        setIsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [enabled, preferences]);
+
+  useEffect(() => {
+    if (!enabled || clients?.desktop) return;
+    let active = true;
+    const reconnect = () => {
+      void getDesktopIpc().then((desktop) => {
+        if (!active || !desktop) return;
+        setClients((current) => (current ? { ...current, desktop } : current));
+      });
+    };
+    reconnect();
+    const timer = setInterval(reconnect, 5_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [clients?.desktop, enabled]);
+
+  useEffect(() => {
+    const desktop = clients?.desktop;
+    if (!desktop) return;
+    const onThreadStatus = (threadId: string, status: ThreadStatus) => {
+      setDesktopStatuses((current) => ({ ...current, [threadId]: status }));
+      if (status.type === "active") {
+        const timer = probeTimers.current.get(threadId);
+        if (timer) clearTimeout(timer);
+        probeTimers.current.delete(threadId);
+      } else {
+        releaseFollow(threadId);
+      }
+    };
+    desktop.on("threadStatus", onThreadStatus);
+    return () => {
+      desktop.off("threadStatus", onThreadStatus);
+      for (const threadId of followedThreads.current.keys()) releaseFollow(threadId);
+    };
+  }, [clients?.desktop]);
+
+  useEffect(() => {
+    let active = true;
+    void LocalStorage.getItem<string>(RECENT_STORAGE_KEY)
+      .then((value) => {
+        if (!active || !value) return;
+        try {
+          setRecentActivity(JSON.parse(value) as RecentActivity);
+        } catch {
+          setRecentActivity({});
+        }
+      })
+      .finally(() => {
+        if (active) setRecentLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
     let active = true;
     let refreshing = false;
 
+    const probeDesktopThreads = (threads: CodexThread[]) => {
+      const desktop = clients?.desktop;
+      if (!desktop) return;
+      const currentIds = new Set(threads.map((thread) => thread.id));
+      for (const threadId of followedThreads.current.keys()) {
+        if (!currentIds.has(threadId)) releaseFollow(threadId);
+      }
+
+      const candidates = sortNewestFirst(
+        threads.filter((thread) => codexThreadSource(thread) === "codex-app"),
+      ).slice(0, DESKTOP_PROBE_LIMIT);
+      for (const thread of candidates) {
+        if (followedThreads.current.has(thread.id)) continue;
+        if (desktopProbes.current.get(thread.id) === thread.updatedAt) continue;
+        desktopProbes.current.set(thread.id, thread.updatedAt);
+        followedThreads.current.set(thread.id, desktop.followStatus(thread.id));
+        probeTimers.current.set(
+          thread.id,
+          setTimeout(() => releaseFollow(thread.id), DESKTOP_PROBE_TIMEOUT_MS),
+        );
+        break;
+      }
+    };
+
     const refresh = async () => {
       if (refreshing) return;
       refreshing = true;
       try {
         const [codexResult, claudeResult] = await Promise.allSettled([
-          AppServerClient.connect(preferences).then(async (client) => {
-            try {
-              return await client.listThreads(
+          clients
+            ? clients.appServer.listThreads(
                 Number(preferences.threadLimit || 50),
                 false,
                 undefined,
                 false,
-              );
-            } finally {
-              client.dispose();
-            }
-          }),
+              )
+            : Promise.reject(new Error("connecting")),
           loadClaudeThreads(Number(preferences.threadLimit || 50)),
         ]);
         if (!active) return;
-        const codex = codexResult.status === "fulfilled" ? codexResult.value : [];
-        const claude = claudeResult.status === "fulfilled" ? claudeResult.value : [];
+        if (codexResult.status === "fulfilled") {
+          setCodexThreads(codexResult.value);
+          probeDesktopThreads(codexResult.value);
+        }
+        if (claudeResult.status === "fulfilled") setClaudeThreads(claudeResult.value);
         const failures = [
-          codexResult.status === "rejected" ? `Codex: ${String(codexResult.reason)}` : null,
+          codexResult.status === "rejected" && clients
+            ? `Codex: ${String(codexResult.reason)}`
+            : null,
           claudeResult.status === "rejected" ? `Claude: ${String(claudeResult.reason)}` : null,
         ].filter(Boolean);
-        const next: AttentionEntry[] = [
-          ...codex.map((thread) => ({
-            key: `codex:${thread.id}`,
-            id: thread.id,
-            title: threadTitle(thread),
-            source: codexThreadSource(thread),
-            status: thread.status,
-            codex: thread,
-          })),
-          ...claude.map((thread) => ({
-            key: `claude:${thread.id}`,
-            id: thread.id,
-            title: thread.title,
-            source: "claude-code" as const,
-            status: thread.status,
-            claude: thread,
-          })),
-        ];
-        setEntries(next);
         setError(failures.length ? failures.join(" · ") : undefined);
-        if (preferences.attentionNotifications !== false) {
-          await notifyTransitions(next).catch(() => undefined);
-        }
       } catch (cause) {
         if (active) setError(cause instanceof Error ? cause.message : String(cause));
       } finally {
@@ -166,54 +273,120 @@ export default function AttentionCenterCommand() {
       active = false;
       clearInterval(timer);
     };
-  }, [enabled, preferences.attentionNotifications, preferences.threadLimit]);
+  }, [clients, enabled, preferences.threadLimit]);
+
+  const entries = useMemo<AttentionEntry[]>(
+    () =>
+      sortNewestFirst([
+        ...codexThreads.map((thread) => ({
+          key: `codex:${thread.id}`,
+          id: thread.id,
+          title: threadTitle(thread),
+          source: codexThreadSource(thread),
+          status: effectiveAttentionStatus(thread.status, desktopStatuses[thread.id]),
+          updatedAt: thread.updatedAt,
+        })),
+        ...claudeThreads.map((thread) => ({
+          key: `claude:${thread.id}`,
+          id: thread.id,
+          title: thread.title,
+          source: "claude-code" as const,
+          status: thread.status,
+          updatedAt: thread.updatedAt,
+        })),
+      ]),
+    [claudeThreads, codexThreads, desktopStatuses],
+  );
+
+  useEffect(() => {
+    if (isLoading || !recentLoaded) return;
+    const next = updateRecentActivity(entries, recentActivity);
+    if (JSON.stringify(next) === JSON.stringify(recentActivity)) return;
+    setRecentActivity(next);
+    void LocalStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
+  }, [entries, isLoading, recentActivity, recentLoaded]);
+
+  useEffect(() => {
+    if (isLoading || preferences.attentionNotifications === false) return;
+    void notifyTransitions(entries).catch(() => undefined);
+  }, [entries, isLoading, preferences.attentionNotifications]);
 
   if (!enabled) return null;
-  const attention = entries.filter((entry) => needsAttention(entry.status));
+  const selected = selectAttentionEntries(entries, recentActivity, recentCount);
+  const attentionCount = selected.active.filter((entry) => needsAttention(entry.status)).length;
+  const visibleError = [connectionError, error].filter(Boolean).join(" · ");
 
   async function openEntry(entry: AttentionEntry) {
-    if (entry.source === "codex-app") await open(`codex://threads/${entry.id}`);
-    else if (entry.codex) await resumeCodexInTerminal(entry.codex, preferences);
-    else if (entry.claude) await resumeClaudeInTerminal(entry.claude, preferences);
+    await launchCommand({
+      name: "threads",
+      type: LaunchType.UserInitiated,
+      context: { threadKey: entry.key },
+    });
+  }
+
+  function renderEntry(entry: AttentionEntry) {
+    const status = presentStatus(entry.status);
+    return (
+      <MenuBarExtra.Item
+        key={entry.key}
+        title={entry.title}
+        subtitle={`${status.label} · ${sourceLabel(entry.source)}`}
+        icon={{ source: status.icon, tintColor: status.color }}
+        onAction={() => openEntry(entry)}
+      />
+    );
   }
 
   return (
     <MenuBarExtra
-      icon={attention.length ? Icon.ExclamationMark : "icon_prism-big.png"}
-      title={attention.length ? String(attention.length) : undefined}
-      tooltip="Agent Attention Center"
+      icon={
+        attentionCount
+          ? Icon.ExclamationMark
+          : selected.active.length
+            ? Icon.CircleProgress
+            : "icon_prism-big.png"
+      }
+      title={selected.active.length ? String(selected.active.length) : undefined}
+      tooltip={`${selected.active.length} active · ${attentionCount} need attention`}
       isLoading={isLoading}
     >
-      {attention.length ? (
-        attention.map((entry) => {
-          const status = presentStatus(entry.status);
-          return (
-            <MenuBarExtra.Item
-              key={entry.key}
-              title={entry.title}
-              subtitle={`${sourceLabel(entry.source)} · ${status.label}`}
-              icon={sourceIcon(entry.source)}
-              onAction={() => openEntry(entry)}
-            />
-          );
-        })
-      ) : (
-        <MenuBarExtra.Item title="No tasks need attention" icon={Icon.CheckCircle} />
-      )}
-      {error ? (
-        <MenuBarExtra.Item title="Monitor unavailable" subtitle={error} icon={Icon.Warning} />
+      <MenuBarExtra.Section title={`Active (${selected.active.length})`}>
+        {selected.active.length ? (
+          selected.active.map(renderEntry)
+        ) : (
+          <MenuBarExtra.Item title="No active agent tasks" icon={Icon.CheckCircle} />
+        )}
+      </MenuBarExtra.Section>
+      {recentCount ? (
+        <MenuBarExtra.Section title={`Recently Active (${selected.recent.length}/${recentCount})`}>
+          {selected.recent.length ? (
+            selected.recent.map(renderEntry)
+          ) : (
+            <MenuBarExtra.Item title="No recently active tasks yet" icon={Icon.Clock} />
+          )}
+        </MenuBarExtra.Section>
       ) : null}
-      <MenuBarExtra.Separator />
-      <MenuBarExtra.Item
-        title="Open raygent"
-        icon={Icon.List}
-        onAction={() => launchCommand({ name: "threads", type: LaunchType.UserInitiated })}
-      />
-      <MenuBarExtra.Item
-        title="New Agent Task"
-        icon={Icon.Plus}
-        onAction={() => launchCommand({ name: "new-task", type: LaunchType.UserInitiated })}
-      />
+      {visibleError ? (
+        <MenuBarExtra.Section>
+          <MenuBarExtra.Item
+            title="Monitor unavailable"
+            subtitle={visibleError}
+            icon={Icon.Warning}
+          />
+        </MenuBarExtra.Section>
+      ) : null}
+      <MenuBarExtra.Section>
+        <MenuBarExtra.Item
+          title="Open raygent"
+          icon={Icon.List}
+          onAction={() => launchCommand({ name: "threads", type: LaunchType.UserInitiated })}
+        />
+        <MenuBarExtra.Item
+          title="New Agent Task"
+          icon={Icon.Plus}
+          onAction={() => launchCommand({ name: "new-task", type: LaunchType.UserInitiated })}
+        />
+      </MenuBarExtra.Section>
     </MenuBarExtra>
   );
 }

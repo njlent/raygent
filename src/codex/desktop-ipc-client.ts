@@ -36,6 +36,12 @@ type PendingRequest = {
   timeout: NodeJS.Timeout;
 };
 
+type LightweightThread = {
+  ownerClientId: string;
+  revision: number;
+  state: DesktopConversationState;
+};
+
 const MAX_FRAME_SIZE = 256 * 1024 * 1024;
 export const DESKTOP_SOCKET_PATH = join(homedir(), ".codex", "ipc", "ipc.sock");
 
@@ -118,6 +124,8 @@ export class DesktopIpcClient extends EventEmitter {
   private readonly pending = new Map<string, PendingRequest>();
   private readonly liveThreads = new Map<string, LiveThread>();
   private readonly followedThreads = new Map<string, number>();
+  private readonly statusThreads = new Map<string, LightweightThread>();
+  private readonly statusFollowedThreads = new Map<string, number>();
   private disposed = false;
 
   static async connect(): Promise<DesktopIpcClient> {
@@ -136,7 +144,10 @@ export class DesktopIpcClient extends EventEmitter {
   }
 
   getStatus(threadId: string): ThreadStatus | undefined {
-    return this.liveThreads.get(threadId)?.state.threadRuntimeStatus;
+    return (
+      this.liveThreads.get(threadId)?.state.threadRuntimeStatus ??
+      this.statusThreads.get(threadId)?.state.threadRuntimeStatus
+    );
   }
 
   follow(threadId: string): () => void {
@@ -153,7 +164,28 @@ export class DesktopIpcClient extends EventEmitter {
         this.followedThreads.delete(threadId);
         this.liveThreads.delete(threadId);
         this.emit("liveThreadRemoved", threadId);
-        this.setFollowing(threadId, false);
+        if (!isDesktopThreadFollowed(this.statusFollowedThreads, threadId))
+          this.setFollowing(threadId, false);
+      }
+    };
+  }
+
+  followStatus(threadId: string): () => void {
+    const count = this.statusFollowedThreads.get(threadId) ?? 0;
+    this.statusFollowedThreads.set(threadId, count + 1);
+    if (count === 0) this.setFollowing(threadId, true);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.statusFollowedThreads.get(threadId) ?? 1) - 1;
+      if (next > 0) this.statusFollowedThreads.set(threadId, next);
+      else {
+        this.statusFollowedThreads.delete(threadId);
+        this.statusThreads.delete(threadId);
+        this.emit("threadStatusRemoved", threadId);
+        if (!isDesktopThreadFollowed(this.followedThreads, threadId))
+          this.setFollowing(threadId, false);
       }
     };
   }
@@ -244,7 +276,11 @@ export class DesktopIpcClient extends EventEmitter {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const threadId of this.followedThreads.keys()) this.setFollowing(threadId, false);
+    const followed = new Set([
+      ...this.followedThreads.keys(),
+      ...this.statusFollowedThreads.keys(),
+    ]);
+    for (const threadId of followed) this.setFollowing(threadId, false);
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timeout);
       pending.reject(new Error("Codex desktop IPC closed"));
@@ -345,6 +381,7 @@ export class DesktopIpcClient extends EventEmitter {
       if (this.buffer.length < size + 4) return;
       const payload = this.buffer.subarray(4, size + 4).toString("utf8");
       this.buffer = this.buffer.subarray(size + 4);
+      if (this.buffer.length === 0) this.buffer = Buffer.alloc(0);
       try {
         this.route(JSON.parse(payload) as IpcMessage);
       } catch (error) {
@@ -382,30 +419,65 @@ export class DesktopIpcClient extends EventEmitter {
       | { type: "patches"; baseRevision: number; revision: number; patches: DesktopPatch[] }
       | undefined;
     if (typeof threadId !== "string" || !change || !message.sourceClientId) return;
-    if (!isDesktopThreadFollowed(this.followedThreads, threadId)) return;
+    const followsThread = isDesktopThreadFollowed(this.followedThreads, threadId);
+    const followsStatus = isDesktopThreadFollowed(this.statusFollowedThreads, threadId);
+    if (!followsThread && !followsStatus) return;
 
     if (change.type === "snapshot") {
-      const live: LiveThread = {
-        threadId,
-        ownerClientId: message.sourceClientId,
-        revision: change.revision,
-        state: change.conversationState,
-      };
-      this.liveThreads.set(threadId, live);
-      this.emit("liveThread", live);
+      if (followsThread) {
+        const live: LiveThread = {
+          threadId,
+          ownerClientId: message.sourceClientId,
+          revision: change.revision,
+          state: change.conversationState,
+        };
+        this.liveThreads.set(threadId, live);
+        this.emit("liveThread", live);
+      }
+      if (followsStatus) {
+        const statusThread: LightweightThread = {
+          ownerClientId: message.sourceClientId,
+          revision: change.revision,
+          state: {
+            id: change.conversationState.id,
+            threadRuntimeStatus: change.conversationState.threadRuntimeStatus,
+          },
+        };
+        this.statusThreads.set(threadId, statusThread);
+        if (statusThread.state.threadRuntimeStatus)
+          this.emit("threadStatus", threadId, statusThread.state.threadRuntimeStatus);
+      }
       return;
     }
 
-    const live = this.liveThreads.get(threadId);
-    if (
-      !live ||
-      live.ownerClientId !== message.sourceClientId ||
-      live.revision !== change.baseRevision
-    )
-      return;
-    applyDesktopPatches(live.state, change.patches);
-    live.revision = change.revision;
-    this.emit("liveThread", { ...live });
+    if (followsThread) {
+      const live = this.liveThreads.get(threadId);
+      if (
+        live &&
+        live.ownerClientId === message.sourceClientId &&
+        live.revision === change.baseRevision
+      ) {
+        applyDesktopPatches(live.state, change.patches);
+        live.revision = change.revision;
+        this.emit("liveThread", { ...live });
+      }
+    }
+    if (followsStatus) {
+      const statusThread = this.statusThreads.get(threadId);
+      if (
+        statusThread &&
+        statusThread.ownerClientId === message.sourceClientId &&
+        statusThread.revision === change.baseRevision
+      ) {
+        const statusPatches = change.patches.filter(
+          (patch) => patch.path[0] === "threadRuntimeStatus",
+        );
+        applyDesktopPatches(statusThread.state, statusPatches);
+        statusThread.revision = change.revision;
+        if (statusPatches.length && statusThread.state.threadRuntimeStatus)
+          this.emit("threadStatus", threadId, statusThread.state.threadRuntimeStatus);
+      }
+    }
   }
 }
 
@@ -413,7 +485,10 @@ let sharedDesktopClient: Promise<DesktopIpcClient | null> | null = null;
 
 export function getDesktopIpc(): Promise<DesktopIpcClient | null> {
   if (!sharedDesktopClient) {
-    sharedDesktopClient = DesktopIpcClient.connect().catch(() => null);
+    sharedDesktopClient = DesktopIpcClient.connect().catch(() => {
+      sharedDesktopClient = null;
+      return null;
+    });
   }
   return sharedDesktopClient;
 }

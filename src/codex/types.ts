@@ -134,6 +134,7 @@ export type Preferences = {
   includeSubagents?: boolean;
   attentionCenter?: boolean;
   attentionNotifications?: boolean;
+  attentionRecentCount?: string;
   groupByProject?: boolean;
 };
 

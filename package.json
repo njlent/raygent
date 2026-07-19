@@ -140,6 +140,32 @@
       "label": "Show agent status notifications"
     },
     {
+      "name": "attentionRecentCount",
+      "title": "Recent Active Threads",
+      "description": "Number of previously active threads kept in the Attention Center menu.",
+      "type": "dropdown",
+      "required": true,
+      "default": "5",
+      "data": [
+        {
+          "title": "Off",
+          "value": "0"
+        },
+        {
+          "title": "3",
+          "value": "3"
+        },
+        {
+          "title": "5",
+          "value": "5"
+        },
+        {
+          "title": "10",
+          "value": "10"
+        }
+      ]
+    },
+    {
       "name": "groupByProject",
       "title": "Project Grouping",
       "description": "Group the unified thread list by working directory instead of one timeline.",

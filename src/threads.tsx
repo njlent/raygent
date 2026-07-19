@@ -4,11 +4,13 @@ import {
   Color,
   Icon,
   Keyboard,
+  type LaunchProps,
   List,
   Toast,
   getPreferenceValues,
   open,
   showToast,
+  useNavigation,
 } from "@raycast/api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -44,6 +46,8 @@ type Entry = {
   claude?: ClaudeThread;
 };
 
+type ThreadsLaunchContext = { threadKey?: string };
+
 const CODEX_APP_SOURCES = ["vscode", "appServer", "unknown"];
 const CODEX_CLI_SOURCES = ["cli", "exec"];
 
@@ -60,8 +64,22 @@ function sourcesForScope(scope: ThreadScope): string[] | undefined {
   return undefined;
 }
 
-export function AgentThreadsCommand(props: { scope: ThreadScope }) {
+function AgentThreadDetail(props: { entry: Entry; preferences: Preferences }) {
+  return props.entry.claude ? (
+    <ClaudeThreadDetail initialThread={props.entry.claude} preferences={props.preferences} />
+  ) : (
+    <ThreadDetail
+      initialThread={props.entry.codex!}
+      initialLive={props.entry.live}
+      preferences={props.preferences}
+      surface={props.entry.source as "codex-app" | "codex-cli"}
+    />
+  );
+}
+
+export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKey?: string }) {
   const preferences = useMemo(() => getPreferenceValues<Preferences>(), []);
+  const { push } = useNavigation();
   const [codexThreads, setCodexThreads] = useState<CodexThread[]>([]);
   const [claudeThreads, setClaudeThreads] = useState<ClaudeThread[]>([]);
   const [liveThreads, setLiveThreads] = useState<Record<string, LiveThread>>({});
@@ -70,11 +88,14 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
   >({});
   const [clients, setClients] = useState<ControllerClients>();
   const [filter, setFilter] = useState<ThreadFilter>("all");
-  const [selectedEntryId, setSelectedEntryId] = useState<string>();
+  const [selectedEntryId, setSelectedEntryId] = useState<string | undefined>(
+    props.initialThreadKey,
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string>();
   const clientsRef = useRef<ControllerClients | undefined>(undefined);
   const retainedActiveFollows = useRef(new Map<string, () => void>());
+  const openedInitialThread = useRef(false);
   const wantsCodex = props.scope !== "claude-code";
   const wantsClaude = props.scope === "all" || props.scope === "claude-code";
 
@@ -282,6 +303,15 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
     [claudeThreads, codexThreads],
   );
 
+  useEffect(() => {
+    if (!props.initialThreadKey || openedInitialThread.current) return;
+    const entry = entries.find((candidate) => candidate.key === props.initialThreadKey);
+    if (!entry) return;
+    openedInitialThread.current = true;
+    setSelectedEntryId(entry.key);
+    push(<AgentThreadDetail entry={entry} preferences={preferences} />);
+  }, [entries, preferences, props.initialThreadKey, push]);
+
   async function retryLoad() {
     if (wantsCodex && !clients) {
       setIsLoading(true);
@@ -386,18 +416,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
             <Action.Push
               title="Open Thread"
               icon={Icon.Sidebar}
-              target={
-                entry.claude ? (
-                  <ClaudeThreadDetail initialThread={entry.claude} preferences={preferences} />
-                ) : (
-                  <ThreadDetail
-                    initialThread={entry.codex!}
-                    initialLive={entry.live}
-                    preferences={preferences}
-                    surface={entry.source as "codex-app" | "codex-cli"}
-                  />
-                )
-              }
+              target={<AgentThreadDetail entry={entry} preferences={preferences} />}
             />
             {approval ? (
               <>
@@ -565,6 +584,8 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
   );
 }
 
-export default function ThreadsCommand() {
-  return <AgentThreadsCommand scope="all" />;
+export default function ThreadsCommand(
+  props: LaunchProps<{ launchContext?: ThreadsLaunchContext }>,
+) {
+  return <AgentThreadsCommand scope="all" initialThreadKey={props.launchContext?.threadKey} />;
 }
