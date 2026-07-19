@@ -8,8 +8,7 @@
  <br>
  <img src="https://custom-icon-badges.demolab.com/badge/Codex-1a66ac?logo=openai"/> 
  <img src="https://img.shields.io/badge/Claude_Code-D97757?logo=claude&logoColor=fff"/> 
- <img src="https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=F0F0F0"/> 
-
+ <img src="https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=F0F0F0"/>
 
 </div>
 <br/>
@@ -24,7 +23,9 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 ## What works in v1
 
 - Use **raygent** for one unified list, or open dedicated **Codex App Threads**, **Codex CLI Threads**, and **Claude Code Threads** commands.
+- Start a new Codex or Claude Code task with a project, optional model, task name, and local file context.
 - Browse and search current, past, and archived Codex threads plus local Claude Code history.
+- Optionally group the unified list by project; project grouping is disabled by default.
 - Sort every thread list strictly by last-updated date, newest first.
 - Identify every unified-list source using the far-right Codex or Claude icon; Codex always uses the Codex mark.
 - See live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states with distinct icons and colors.
@@ -36,6 +37,12 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 - Stop the current turn.
 - Approve or decline command and file-change requests.
 - Answer Codex user-input questions.
+- Monitor approvals, input requests, completions, and failures from the configurable menu-bar Attention Center.
+- Inspect command output, tool inputs, reasoning summaries, changed files, and Codex diffs.
+- Stream Claude Code responses while a Raycast-started turn is running.
+- Export a transcript, copy a focused handoff prompt, or start the handoff in the other agent.
+- See repository branch, working-tree state, latest commit, and remote actions inside each thread.
+- Run **raygent Diagnostics** to verify executables, history, app-server, and desktop IPC health.
 - Open the same thread in the Codex desktop app with `codex://threads/{id}`.
 - Fall back to the Codex app-server for history and threads not currently owned by the desktop app.
 - Resume Codex CLI and Claude Code sessions in Terminal.
@@ -80,7 +87,7 @@ raygent uses three local transports:
 
 - **Codex app-server JSON-RPC** provides typed thread listing, persisted history, idle-thread resume, and a message/turn protocol.
 - **Codex desktop IPC** attaches as a follower to threads currently owned by the desktop app. It receives snapshots and patches, then routes steering, interruption, approvals, and user input back to the owner.
-- **Claude Code JSONL history** provides local session discovery, titles, chat messages, models, hidden tool activity, and Edit/Write file totals. Idle sessions resume through the installed Claude Code CLI.
+- **Claude Code JSONL history** provides local session discovery, titles, chat messages, models, hidden tool activity, and Edit/Write file totals. An incremental cache and recursive file watcher avoid rescanning unchanged histories. Idle sessions resume through the installed Claude Code CLI.
 
 The desktop IPC bridge is deliberately isolated in [`src/codex/desktop-ipc-client.ts`](src/codex/desktop-ipc-client.ts). It verifies that the local Unix socket belongs to the current user. No account tokens or credentials are read, stored, or forwarded.
 
@@ -99,7 +106,7 @@ npm run build
 ## Current limits
 
 - Local macOS threads only; remote hosts and Windows are later work.
-- Text prompts and question answers only; composing new image/file attachments is not in v1.
+- Codex receives local images and file mentions natively. Claude Code receives selected local paths as explicit task context.
 - Claude Code sessions active in another terminal are read-only in Raycast to avoid concurrent writers; resume them in Terminal to interact.
 - Claude replies sent inside Raycast use Claude Code's `acceptEdits` permission mode. Resume in Terminal for commands requiring interactive approval.
 - Claude file totals come from recorded `Edit` and `Write` tool calls. Exact line totals appear for `Edit`; `Write` and shell-driven changes cannot provide reliable line deltas.

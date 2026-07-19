@@ -47,6 +47,13 @@ import {
   threadTitle,
 } from "./codex/presentation";
 import { PromptForm, RequestInputForm } from "./prompt-form";
+import { NewTaskForm } from "./new-task-form";
+import { exportThreadMarkdown, handoffPrompt } from "./agents/export";
+import {
+  loadRepositoryContext,
+  renderRepositoryMarkdown,
+  type RepositoryContext,
+} from "./agents/repository";
 
 export function ThreadDetail(props: {
   initialThread: CodexThread;
@@ -62,6 +69,7 @@ export function ThreadDetail(props: {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string>();
   const [draft, setDraft] = useState("");
+  const [repository, setRepository] = useState<RepositoryContext | null>();
   const refreshTimer = useRef<NodeJS.Timeout | undefined>(undefined);
   const clientsRef = useRef<ControllerClients | undefined>(undefined);
 
@@ -87,6 +95,7 @@ export function ThreadDetail(props: {
     let onLiveThread: ((next: LiveThread) => void) | undefined;
     let onNotification: ((message: AppServerMessage) => void) | undefined;
     let onServerRequest: ((message: AppServerMessage) => void) | undefined;
+    let releaseFollow: (() => void) | undefined;
 
     void connectController(props.preferences)
       .then(async (connected) => {
@@ -94,7 +103,7 @@ export function ThreadDetail(props: {
         controller = connected;
         clientsRef.current = connected;
         setClients(connected);
-        if (surface === "codex-app") connected.desktop?.follow(thread.id);
+        if (surface === "codex-app") releaseFollow = connected.desktop?.follow(thread.id);
         onLiveThread = (next: LiveThread) => {
           if (next.threadId === thread.id) setLive(next);
         };
@@ -132,6 +141,7 @@ export function ThreadDetail(props: {
       if (onLiveThread) controller?.desktop?.off("liveThread", onLiveThread);
       if (onNotification) controller?.appServer.off("notification", onNotification);
       if (onServerRequest) controller?.appServer.off("serverRequest", onServerRequest);
+      releaseFollow?.();
     };
   }, [props.preferences, refresh, surface, thread.id]);
 
@@ -140,6 +150,14 @@ export function ThreadDetail(props: {
     const timer = setInterval(() => void refresh(), 1_500);
     return () => clearInterval(timer);
   }, [clients, live, refresh, thread.status.type]);
+
+  useEffect(() => {
+    let active = true;
+    void loadRepositoryContext(thread.cwd).then((value) => active && setRepository(value));
+    return () => {
+      active = false;
+    };
+  }, [thread.cwd, thread.updatedAt]);
 
   const status = presentStatus(effectiveStatus(thread, live));
   const working = effectiveStatus(thread, live).type === "active";
@@ -150,10 +168,33 @@ export function ThreadDetail(props: {
   const hiddenMarkdown = useMemo(() => renderHiddenActivityMarkdown(thread, live), [thread, live]);
   const latestMessageId = messages[0]?.id;
   const model = live?.state.latestModel;
+  const exportMarkdown = useMemo(
+    () =>
+      exportThreadMarkdown({
+        title: threadTitle(thread),
+        source: surface === "codex-app" ? "Codex App" : "Codex CLI",
+        cwd: thread.cwd,
+        messages,
+        repository,
+      }),
+    [messages, repository, surface, thread],
+  );
+  const handoff = useMemo(
+    () =>
+      handoffPrompt({
+        title: threadTitle(thread),
+        source: surface === "codex-app" ? "Codex App" : "Codex CLI",
+        cwd: thread.cwd,
+        messages,
+        repository,
+      }),
+    [messages, repository, surface, thread],
+  );
+  const latestAssistant = messages.find((message) => message.role === "assistant");
 
-  async function sendMessage(text: string) {
+  async function sendMessage(text: string, attachments: string[] = []) {
     if (!clients) throw new Error("Codex connection is not ready");
-    await sendThreadMessage(clients, thread.id, text);
+    await sendThreadMessage(clients, thread.id, text, attachments);
     await refresh(clients);
   }
 
@@ -284,6 +325,7 @@ export function ThreadDetail(props: {
               icon={Icon.Message}
               target={
                 <PromptForm
+                  agentName="Codex"
                   title={working ? "Steer Codex" : "Send Message"}
                   placeholder={
                     working ? "Add context or redirect the current turn…" : "Ask Codex to continue…"
@@ -298,6 +340,7 @@ export function ThreadDetail(props: {
             icon={Icon.Text}
             target={
               <PromptForm
+                agentName="Codex"
                 title={working ? "Steer Codex" : "Send Message"}
                 placeholder={
                   working ? "Add context or redirect the current turn…" : "Ask Codex to continue…"
@@ -447,9 +490,22 @@ export function ThreadDetail(props: {
         <ActionPanel.Section title="Thread">
           {hiddenCount ? (
             <Action.Push
-              title={`View Hidden Activity (${hiddenCount})`}
+              title={`Inspect Activity (${hiddenCount})`}
               icon={Icon.Eye}
-              target={<Detail navigationTitle="Hidden Activity" markdown={hiddenMarkdown} />}
+              target={
+                <Detail
+                  navigationTitle="Activity Inspector"
+                  markdown={hiddenMarkdown}
+                  actions={
+                    <ActionPanel>
+                      <Action.CopyToClipboard
+                        title="Copy Activity Report"
+                        content={hiddenMarkdown}
+                      />
+                    </ActionPanel>
+                  }
+                />
+              }
             />
           ) : null}
           <Action
@@ -464,12 +520,56 @@ export function ThreadDetail(props: {
             shortcut={Keyboard.Shortcut.Common.Refresh}
             onAction={() => refresh()}
           />
+          {repository ? (
+            <Action.Push
+              title="View Repository Context"
+              icon={Icon.CodeBlock}
+              target={
+                <Detail
+                  navigationTitle="Repository Context"
+                  markdown={renderRepositoryMarkdown(repository)}
+                />
+              }
+            />
+          ) : null}
+          <Action.ShowInFinder title="Show Project in Finder" path={thread.cwd} />
+          {repository?.remoteUrl ? (
+            <Action
+              title="Open Repository Remote"
+              icon={Icon.Globe}
+              onAction={() => open(repository.remoteUrl!)}
+            />
+          ) : null}
           <Action.CopyToClipboard title="Copy Thread ID" content={thread.id} />
           <Action.CopyToClipboard
             title="Copy Working Directory"
             content={thread.cwd}
             icon={Icon.Folder}
           />
+        </ActionPanel.Section>
+        <ActionPanel.Section title="Export and Handoff">
+          <Action.Push
+            title="Hand off to Claude Code"
+            icon="claude.svg"
+            target={
+              <NewTaskForm
+                defaults={{
+                  source: "claude",
+                  cwd: thread.cwd,
+                  prompt: handoff,
+                  name: `${threadTitle(thread)} handoff`,
+                }}
+              />
+            }
+          />
+          {latestAssistant ? (
+            <Action.CopyToClipboard
+              title="Copy Latest Codex Response"
+              content={latestAssistant.text}
+            />
+          ) : null}
+          <Action.CopyToClipboard title="Copy Thread as Markdown" content={exportMarkdown} />
+          <Action.CopyToClipboard title="Copy Handoff Prompt" content={handoff} />
         </ActionPanel.Section>
       </ActionPanel>
     );
@@ -500,6 +600,13 @@ export function ThreadDetail(props: {
         ) : null}
         <List.Item.Detail.Metadata.Separator />
         <List.Item.Detail.Metadata.Label title="Project" text={thread.cwd} icon={Icon.Folder} />
+        {repository ? (
+          <List.Item.Detail.Metadata.Label
+            title="Git"
+            text={`${repository.branch} · ${repository.dirty ? "changed" : "clean"}`}
+            icon={Icon.Code}
+          />
+        ) : null}
         {typeof model === "string" ? (
           <List.Item.Detail.Metadata.Label title="Model" text={model} icon={Icon.Stars} />
         ) : null}

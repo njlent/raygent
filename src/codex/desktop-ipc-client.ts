@@ -37,7 +37,7 @@ type PendingRequest = {
 };
 
 const MAX_FRAME_SIZE = 256 * 1024 * 1024;
-const SOCKET_PATH = join(homedir(), ".codex", "ipc", "ipc.sock");
+export const DESKTOP_SOCKET_PATH = join(homedir(), ".codex", "ipc", "ipc.sock");
 
 const METHOD_VERSIONS: Record<string, number> = {
   "thread-stream-state-changed": 11,
@@ -96,12 +96,12 @@ export class DesktopIpcClient extends EventEmitter {
   private clientId = "initializing-client";
   private readonly pending = new Map<string, PendingRequest>();
   private readonly liveThreads = new Map<string, LiveThread>();
-  private readonly followedThreads = new Set<string>();
+  private readonly followedThreads = new Map<string, number>();
   private disposed = false;
 
   static async connect(): Promise<DesktopIpcClient> {
     if (process.platform !== "darwin") throw new Error("Codex desktop IPC requires macOS");
-    const file = statSync(SOCKET_PATH);
+    const file = statSync(DESKTOP_SOCKET_PATH);
     if (!file.isSocket() || (process.getuid && file.uid !== process.getuid())) {
       throw new Error("Codex desktop IPC socket failed its ownership check");
     }
@@ -118,20 +118,27 @@ export class DesktopIpcClient extends EventEmitter {
     return this.liveThreads.get(threadId)?.state.threadRuntimeStatus;
   }
 
-  follow(threadId: string): void {
-    if (this.followedThreads.has(threadId)) return;
-    this.followedThreads.add(threadId);
-    this.broadcast("thread-stream-following-changed", {
-      conversationId: threadId,
-      hostId: "local",
-      following: true,
-    });
+  follow(threadId: string): () => void {
+    const count = this.followedThreads.get(threadId) ?? 0;
+    this.followedThreads.set(threadId, count + 1);
+    if (count === 0) this.setFollowing(threadId, true);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.followedThreads.get(threadId) ?? 1) - 1;
+      if (next > 0) this.followedThreads.set(threadId, next);
+      else {
+        this.followedThreads.delete(threadId);
+        this.liveThreads.delete(threadId);
+        this.setFollowing(threadId, false);
+      }
+    };
   }
 
-  async sendMessage(threadId: string, text: string): Promise<void> {
+  async sendMessage(threadId: string, input: UserInput[]): Promise<void> {
     const live = this.liveThreads.get(threadId);
     if (!live) throw new Error("This thread is not owned by the running Codex app");
-    const input: UserInput[] = [{ type: "text", text, text_elements: [] }];
     const active = live.state.threadRuntimeStatus?.type === "active";
     if (active) {
       await this.followerRequest(
@@ -215,13 +222,7 @@ export class DesktopIpcClient extends EventEmitter {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const threadId of this.followedThreads) {
-      this.broadcast("thread-stream-following-changed", {
-        conversationId: threadId,
-        hostId: "local",
-        following: false,
-      });
-    }
+    for (const threadId of this.followedThreads.keys()) this.setFollowing(threadId, false);
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timeout);
       pending.reject(new Error("Codex desktop IPC closed"));
@@ -234,7 +235,7 @@ export class DesktopIpcClient extends EventEmitter {
 
   private async open(): Promise<void> {
     await new Promise<void>((resolve, reject) => {
-      const socket = net.createConnection(SOCKET_PATH);
+      const socket = net.createConnection(DESKTOP_SOCKET_PATH);
       this.socket = socket;
       socket.on("data", (chunk) => this.onData(chunk));
       socket.once("error", reject);
@@ -296,6 +297,14 @@ export class DesktopIpcClient extends EventEmitter {
       sourceClientId: this.clientId,
       version: METHOD_VERSIONS[method] ?? 0,
       params,
+    });
+  }
+
+  private setFollowing(threadId: string, following: boolean): void {
+    this.broadcast("thread-stream-following-changed", {
+      conversationId: threadId,
+      hostId: "local",
+      following,
     });
   }
 

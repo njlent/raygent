@@ -132,4 +132,16 @@ export type Preferences = {
   claudeExecutable?: string;
   threadLimit: string;
   includeSubagents?: boolean;
+  attentionCenter?: boolean;
+  attentionNotifications?: boolean;
+  groupByProject?: boolean;
+};
+
+export type NewTaskOptions = {
+  source: "codex" | "claude";
+  cwd: string;
+  prompt: string;
+  attachments: string[];
+  model?: string;
+  name?: string;
 };

@@ -187,6 +187,35 @@ function activityLabel(item: ThreadItem): string | null {
   return null;
 }
 
+function fenced(language: string, value: unknown): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text ? `\`\`\`${language}\n${text}\n\`\`\`` : "";
+}
+
+function activityMarkdown(item: ThreadItem): string | null {
+  const label = activityLabel(item);
+  if (!label) return null;
+  const blocks = [`#### ${label}`];
+  if (item.type === "commandExecution") {
+    if (item.cwd) blocks.push(`Working directory: \`${item.cwd}\``);
+    if (item.command) blocks.push(fenced("sh", item.command));
+    if (item.aggregatedOutput) blocks.push(fenced("text", item.aggregatedOutput));
+    if (item.exitCode !== undefined && item.exitCode !== null)
+      blocks.push(`Exit code: \`${item.exitCode}\``);
+  } else if (item.type === "fileChange") {
+    for (const change of item.changes ?? []) {
+      blocks.push(`**${change.kind?.type ?? "update"}** \`${change.path ?? "unknown file"}\``);
+      if (change.diff) blocks.push(fenced("diff", change.diff));
+    }
+  } else if (item.type === "mcpToolCall" || item.type === "dynamicToolCall") {
+    if (item.summary) blocks.push(fenced("text", JSON.stringify(item.summary, null, 2)));
+  } else if (item.type === "reasoning") {
+    const details = item.summary ?? [];
+    if (details.length) blocks.push(details.join("\n\n"));
+  }
+  return blocks.filter(Boolean).join("\n\n");
+}
+
 export function hiddenActivityCount(thread: CodexThread, live?: LiveThread): number {
   return conversationTurns(thread, live).reduce(
     (count, turn) => count + turn.items.filter((item) => activityLabel(item) !== null).length,
@@ -197,13 +226,16 @@ export function hiddenActivityCount(thread: CodexThread, live?: LiveThread): num
 export function renderHiddenActivityMarkdown(thread: CodexThread, live?: LiveThread): string {
   const turns = conversationTurns(thread, live);
   const sections = turns.flatMap((turn) => {
-    const labels = turn.items.map(activityLabel).filter((label): label is string => Boolean(label));
-    if (!labels.length) return [];
-    return [`### Turn activity\n\n${labels.map((label) => `- ${label}`).join("\n")}`];
+    const activities = turn.items
+      .map(activityMarkdown)
+      .filter((activity): activity is string => Boolean(activity));
+    if (!activities.length) return [];
+    const time = turn.startedAt ? new Date(turn.startedAt * 1_000).toLocaleString() : turn.id;
+    return [`### Turn · ${time}\n\n${activities.join("\n\n")}`];
   });
   return [
-    "# Hidden activity",
-    "> Commands, file operations, reasoning, and tool calls stay out of the chat feed.",
+    "# Activity inspector",
+    "> Commands, output, file diffs, reasoning summaries, and tool calls.",
     sections.length ? sections.join("\n\n---\n\n") : "_No hidden activity._",
   ].join("\n\n");
 }

@@ -14,16 +14,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { CodexThread, LiveThread, Preferences, ThreadStatus } from "./codex/types";
 import type { ControllerClients } from "./codex/controller";
-import { connectController, resumeCodexInTerminal } from "./codex/controller";
+import { connectController, isApprovalRequest, resumeCodexInTerminal } from "./codex/controller";
 import { effectiveStatus, presentStatus, threadTitle } from "./codex/presentation";
 import { ThreadDetail } from "./thread-detail";
 import type { ClaudeThread } from "./claude/types";
-import { loadClaudeThreads } from "./claude/history";
+import { loadClaudeThreads, subscribeClaudeHistory } from "./claude/history";
 import { ClaudeThreadDetail } from "./claude/thread-detail";
 import { resumeClaudeInTerminal } from "./claude/runner";
 import { codexThreadSource, sourceIcon, sourceLabel, type AgentSource } from "./agents/source";
 import { sortNewestFirst } from "./agents/sort";
 import { matchesThreadFilter, type ThreadFilter } from "./agents/filter";
+import { NewTaskForm } from "./new-task-form";
 
 export type ThreadScope = "all" | AgentSource;
 
@@ -65,6 +66,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
   const [liveThreads, setLiveThreads] = useState<Record<string, LiveThread>>({});
   const [clients, setClients] = useState<ControllerClients>();
   const [filter, setFilter] = useState<ThreadFilter>("all");
+  const [selectedEntryId, setSelectedEntryId] = useState<string>();
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string>();
   const clientsRef = useRef<ControllerClients | undefined>(undefined);
@@ -90,10 +92,6 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
             )
             .then((threads) => {
               setCodexThreads(threads);
-              for (const thread of threads) {
-                if (codexThreadSource(thread) === "codex-app")
-                  controller.desktop?.follow(thread.id);
-              }
             })
             .catch((cause) => {
               failures.push(`Codex: ${cause instanceof Error ? cause.message : String(cause)}`);
@@ -171,10 +169,27 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
     };
   }, [clients]);
 
+  const selectedDesktopThreadId = useMemo(() => {
+    if (!selectedEntryId?.startsWith("codex:")) return undefined;
+    const threadId = selectedEntryId.slice("codex:".length);
+    const thread = codexThreads.find((candidate) => candidate.id === threadId);
+    return thread && codexThreadSource(thread) === "codex-app" ? threadId : undefined;
+  }, [codexThreads, selectedEntryId]);
+
+  useEffect(() => {
+    if (!clients?.desktop || !selectedDesktopThreadId) return;
+    return clients.desktop.follow(selectedDesktopThreadId);
+  }, [clients, selectedDesktopThreadId]);
+
   useEffect(() => {
     const timer = setInterval(() => void load(clients), 5_000);
     return () => clearInterval(timer);
   }, [clients, load]);
+
+  useEffect(() => {
+    if (!wantsClaude) return;
+    return subscribeClaudeHistory(() => void load(clients));
+  }, [clients, load, wantsClaude]);
 
   const entries = useMemo<Entry[]>(() => {
     const codex = codexThreads.map((thread): Entry => {
@@ -206,9 +221,21 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
     }));
     const limit = Number(preferences.threadLimit || 50);
     return sortNewestFirst([...codex, ...claude])
-      .slice(0, limit)
-      .filter((entry) => matchesThreadFilter(entry, filter));
+      .filter((entry) => matchesThreadFilter(entry, filter))
+      .slice(0, limit);
   }, [claudeThreads, codexThreads, filter, liveThreads, preferences.threadLimit]);
+  const projects = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...codexThreads.map((thread) => thread.cwd),
+          ...claudeThreads.map((thread) => thread.cwd),
+        ]),
+      ]
+        .filter(Boolean)
+        .sort((left, right) => left.localeCompare(right)),
+    [claudeThreads, codexThreads],
+  );
 
   async function retryLoad() {
     if (wantsCodex && !clients) {
@@ -252,12 +279,137 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
   }
 
   const navigationTitle = titleForScope(props.scope);
+  const attentionEnabled = preferences.attentionCenter !== false;
+  const attentionEntries = attentionEnabled
+    ? entries.filter(
+        (entry) => entry.status.type === "active" && entry.status.activeFlags.length > 0,
+      )
+    : [];
+  const regularEntries = attentionEnabled
+    ? entries.filter((entry) => !attentionEntries.includes(entry))
+    : entries;
+  const groupedProjects = regularEntries.reduce((groups, entry) => {
+    const group = groups.get(entry.cwd) ?? [];
+    group.push(entry);
+    groups.set(entry.cwd, group);
+    return groups;
+  }, new Map<string, Entry[]>());
+  const projectGroups = [...groupedProjects.entries()].sort(
+    ([, left], [, right]) => (right[0]?.updatedAt ?? 0) - (left[0]?.updatedAt ?? 0),
+  );
+
+  function renderEntry(entry: Entry) {
+    const status = presentStatus(entry.status);
+    const project = entry.cwd.split("/").filter(Boolean).at(-1) ?? entry.cwd;
+    const sourceAccessory =
+      props.scope === "all"
+        ? [{ icon: sourceIcon(entry.source), tooltip: sourceLabel(entry.source) }]
+        : [];
+    const approval = entry.live?.state.requests?.find(isApprovalRequest);
+    const answerApproval = (decision: "accept" | "acceptForSession" | "decline") => {
+      if (!approval || !clients?.desktop) return;
+      const kind = approval.method.includes("commandExecution") ? "command" : "file";
+      return clients.desktop.answerApproval(entry.id, approval.id, kind, decision);
+    };
+    return (
+      <List.Item
+        key={entry.key}
+        id={entry.key}
+        title={entry.title}
+        subtitle={project}
+        keywords={[
+          entry.preview,
+          entry.cwd,
+          status.label,
+          project,
+          sourceLabel(entry.source),
+          entry.archived ? "archived" : "",
+        ]}
+        icon={{ source: status.icon, tintColor: status.color }}
+        accessories={[
+          {
+            tag: {
+              value: entry.archived ? "Archived" : status.label,
+              color: status.color,
+            },
+          },
+          { date: new Date(entry.updatedAt * 1_000), tooltip: "Last updated" },
+          ...sourceAccessory,
+        ]}
+        actions={
+          <ActionPanel>
+            <Action.Push
+              title="Open Thread"
+              icon={Icon.Sidebar}
+              target={
+                entry.claude ? (
+                  <ClaudeThreadDetail initialThread={entry.claude} preferences={preferences} />
+                ) : (
+                  <ThreadDetail
+                    initialThread={entry.codex!}
+                    initialLive={entry.live}
+                    preferences={preferences}
+                    surface={entry.source as "codex-app" | "codex-cli"}
+                  />
+                )
+              }
+            />
+            {approval ? (
+              <>
+                <Action
+                  title="Approve Once"
+                  icon={Icon.CheckCircle}
+                  onAction={() => answerApproval("accept")}
+                />
+                <Action
+                  title="Approve for Session"
+                  icon={Icon.Shield}
+                  onAction={() => answerApproval("acceptForSession")}
+                />
+                <Action
+                  title="Decline Approval"
+                  icon={Icon.XMarkCircle}
+                  style={Action.Style.Destructive}
+                  onAction={() => answerApproval("decline")}
+                />
+              </>
+            ) : null}
+            <Action.Push
+              title="New Agent Task"
+              icon={Icon.Plus}
+              target={<NewTaskForm onCreated={() => load(clients)} />}
+            />
+            <Action
+              title={entry.source === "codex-app" ? "Open in Codex App" : "Resume in Terminal"}
+              icon={entry.source === "codex-app" ? Icon.AppWindow : Icon.Terminal}
+              shortcut={Keyboard.Shortcut.Common.OpenWith}
+              onAction={() => openEntry(entry)}
+            />
+            <Action
+              title="Refresh Threads"
+              icon={Icon.ArrowClockwise}
+              shortcut={Keyboard.Shortcut.Common.Refresh}
+              onAction={retryLoad}
+            />
+            <Action.CopyToClipboard title="Copy Thread ID" content={entry.id} />
+            <Action.CopyToClipboard
+              title="Copy Working Directory"
+              content={entry.cwd}
+              icon={Icon.Folder}
+            />
+          </ActionPanel>
+        }
+      />
+    );
+  }
 
   return (
     <List
       navigationTitle={navigationTitle}
       isLoading={isLoading}
       searchBarPlaceholder="Search current and past agent threads…"
+      selectedItemId={selectedEntryId}
+      onSelectionChange={(id) => setSelectedEntryId(id ?? undefined)}
       searchBarAccessory={
         <List.Dropdown
           tooltip="Filter threads"
@@ -292,6 +444,18 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
                 />
               </List.Dropdown.Section>
             </>
+          ) : null}
+          {preferences.groupByProject && projects.length ? (
+            <List.Dropdown.Section title="Project">
+              {projects.map((cwd) => (
+                <List.Dropdown.Item
+                  key={cwd}
+                  title={cwd.split("/").filter(Boolean).at(-1) ?? cwd}
+                  value={`project:${cwd}`}
+                  icon={Icon.Folder}
+                />
+              ))}
+            </List.Dropdown.Section>
           ) : null}
         </List.Dropdown>
       }
@@ -330,86 +494,24 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
               />
             </List.Section>
           ) : null}
-          <List.Section title="Threads">
-            {entries.map((entry) => {
-              const status = presentStatus(entry.status);
-              const project = entry.cwd.split("/").filter(Boolean).at(-1) ?? entry.cwd;
-              const sourceAccessory =
-                props.scope === "all"
-                  ? [{ icon: sourceIcon(entry.source), tooltip: sourceLabel(entry.source) }]
-                  : [];
-              return (
-                <List.Item
-                  key={entry.key}
-                  id={entry.key}
-                  title={entry.title}
-                  subtitle={project}
-                  keywords={[
-                    entry.preview,
-                    entry.cwd,
-                    status.label,
-                    project,
-                    sourceLabel(entry.source),
-                    entry.archived ? "archived" : "",
-                  ]}
-                  icon={{ source: status.icon, tintColor: status.color }}
-                  accessories={[
-                    {
-                      tag: {
-                        value: entry.archived ? "Archived" : status.label,
-                        color: status.color,
-                      },
-                    },
-                    { date: new Date(entry.updatedAt * 1_000), tooltip: "Last updated" },
-                    ...sourceAccessory,
-                  ]}
-                  actions={
-                    <ActionPanel>
-                      <Action.Push
-                        title="Open Thread"
-                        icon={Icon.Sidebar}
-                        target={
-                          entry.claude ? (
-                            <ClaudeThreadDetail
-                              initialThread={entry.claude}
-                              preferences={preferences}
-                            />
-                          ) : (
-                            <ThreadDetail
-                              initialThread={entry.codex!}
-                              initialLive={entry.live}
-                              preferences={preferences}
-                              surface={entry.source as "codex-app" | "codex-cli"}
-                            />
-                          )
-                        }
-                      />
-                      <Action
-                        title={
-                          entry.source === "codex-app" ? "Open in Codex App" : "Resume in Terminal"
-                        }
-                        icon={entry.source === "codex-app" ? Icon.AppWindow : Icon.Terminal}
-                        shortcut={Keyboard.Shortcut.Common.OpenWith}
-                        onAction={() => openEntry(entry)}
-                      />
-                      <Action
-                        title="Refresh Threads"
-                        icon={Icon.ArrowClockwise}
-                        shortcut={Keyboard.Shortcut.Common.Refresh}
-                        onAction={retryLoad}
-                      />
-                      <Action.CopyToClipboard title="Copy Thread ID" content={entry.id} />
-                      <Action.CopyToClipboard
-                        title="Copy Working Directory"
-                        content={entry.cwd}
-                        icon={Icon.Folder}
-                      />
-                    </ActionPanel>
-                  }
-                />
-              );
-            })}
-          </List.Section>
+          {attentionEntries.length ? (
+            <List.Section title="Needs Attention" subtitle={`${attentionEntries.length}`}>
+              {attentionEntries.map(renderEntry)}
+            </List.Section>
+          ) : null}
+          {preferences.groupByProject ? (
+            projectGroups.map(([cwd, projectEntries]) => (
+              <List.Section
+                key={cwd}
+                title={cwd.split("/").filter(Boolean).at(-1) ?? cwd}
+                subtitle={cwd}
+              >
+                {projectEntries.map(renderEntry)}
+              </List.Section>
+            ))
+          ) : regularEntries.length ? (
+            <List.Section title="Threads">{regularEntries.map(renderEntry)}</List.Section>
+          ) : null}
         </>
       )}
     </List>

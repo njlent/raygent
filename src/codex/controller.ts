@@ -5,6 +5,7 @@ import type {
   JsonRpcId,
   LiveThread,
   Preferences,
+  UserInput,
 } from "./types";
 import { AppServerClient, getAppServer } from "./app-server-client";
 import { DesktopIpcClient, getDesktopIpc } from "./desktop-ipc-client";
@@ -27,13 +28,40 @@ export async function sendThreadMessage(
   clients: ControllerClients,
   threadId: string,
   text: string,
+  attachments: string[] = [],
 ): Promise<"desktop" | "appServer"> {
+  const input = userInput(text, attachments);
   if (clients.desktop?.getLiveThread(threadId)) {
-    await clients.desktop.sendMessage(threadId, text);
+    await clients.desktop.sendMessage(threadId, input);
     return "desktop";
   }
-  await clients.appServer.sendMessage(threadId, text);
+  await clients.appServer.sendInput(threadId, input);
   return "appServer";
+}
+
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "avif"]);
+
+export function userInput(text: string, attachments: string[]): UserInput[] {
+  return [
+    { type: "text", text, text_elements: [] },
+    ...attachments.map((path): UserInput => {
+      const extension = path.split(".").at(-1)?.toLowerCase() ?? "";
+      if (IMAGE_EXTENSIONS.has(extension)) return { type: "localImage", path };
+      return { type: "mention", name: path.split("/").at(-1) || path, path };
+    }),
+  ];
+}
+
+export async function startCodexTask(
+  clients: ControllerClients,
+  params: { cwd: string; prompt: string; attachments: string[]; model?: string; name?: string },
+): Promise<CodexThread> {
+  return clients.appServer.startThread({
+    cwd: params.cwd,
+    input: userInput(params.prompt, params.attachments),
+    model: params.model,
+    name: params.name,
+  });
 }
 
 export async function interruptThread(

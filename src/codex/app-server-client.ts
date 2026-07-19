@@ -179,6 +179,46 @@ export class AppServerClient extends EventEmitter {
   async sendMessage(threadId: string, text: string): Promise<void> {
     await this.request("thread/resume", { threadId, excludeTurns: true }, 30_000);
     const input: UserInput[] = [{ type: "text", text, text_elements: [] }];
+    await this.startTurn(threadId, input);
+  }
+
+  async sendInput(threadId: string, input: UserInput[]): Promise<void> {
+    await this.request("thread/resume", { threadId, excludeTurns: true }, 30_000);
+    await this.startTurn(threadId, input);
+  }
+
+  async startThread(params: {
+    cwd: string;
+    input: UserInput[];
+    model?: string;
+    name?: string;
+  }): Promise<CodexThread> {
+    const response = await this.request<{ thread: CodexThread }>(
+      "thread/start",
+      {
+        cwd: params.cwd,
+        model: params.model?.trim() || undefined,
+        threadSource: "appServer",
+      },
+      30_000,
+    );
+    await this.startTurn(response.thread.id, params.input);
+    if (params.name?.trim()) {
+      try {
+        await this.setThreadName(response.thread.id, params.name.trim());
+        response.thread.name = params.name.trim();
+      } catch {
+        // The running task matters more than its optional display name.
+      }
+    }
+    return response.thread;
+  }
+
+  async setThreadName(threadId: string, name: string): Promise<void> {
+    await this.request("thread/name/set", { threadId, name });
+  }
+
+  private async startTurn(threadId: string, input: UserInput[]): Promise<void> {
     await this.request(
       "turn/start",
       { threadId, input, clientUserMessageId: randomUUID() },

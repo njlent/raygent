@@ -1,4 +1,5 @@
 import { constants } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -43,10 +44,47 @@ export type ClaudeRun = {
   child: ChildProcessWithoutNullStreams;
   done: Promise<void>;
   stop: () => void;
+  readonly output: string;
+  subscribe: (listener: (text: string) => void) => () => void;
 };
 
 const runs = new Map<string, ClaudeRun>();
 const startingRuns = new Map<string, Promise<ClaudeRun>>();
+
+export function parseClaudeStreamLine(
+  line: string,
+  partial: string,
+): { partial: string; text?: string } {
+  const event = JSON.parse(line) as Record<string, unknown>;
+  if (event.type === "stream_event" && event.event && typeof event.event === "object") {
+    const streamEvent = event.event as Record<string, unknown>;
+    const delta = streamEvent.delta as Record<string, unknown> | undefined;
+    if (streamEvent.type === "content_block_delta" && typeof delta?.text === "string") {
+      const next = partial + delta.text;
+      return { partial: next, text: next };
+    }
+  }
+  if (event.type === "assistant" && event.message && typeof event.message === "object") {
+    const content = (event.message as Record<string, unknown>).content;
+    if (Array.isArray(content)) {
+      const text = content
+        .flatMap((block) =>
+          block &&
+          typeof block === "object" &&
+          (block as Record<string, unknown>).type === "text" &&
+          typeof (block as Record<string, unknown>).text === "string"
+            ? [(block as Record<string, unknown>).text as string]
+            : [],
+        )
+        .join("\n\n");
+      if (text) return { partial, text };
+    }
+  }
+  if (event.type === "result" && typeof event.result === "string") {
+    return { partial, text: event.result };
+  }
+  return { partial };
+}
 
 export function getClaudeRun(sessionId: string): ClaudeRun | undefined {
   return runs.get(sessionId);
@@ -79,26 +117,104 @@ async function startClaudeRun(
   if (await isClaudeSessionLive(thread.id)) {
     throw new Error("This Claude Code session is active elsewhere. Resume it in Terminal.");
   }
-  const executable = await findClaudeExecutable(preferences.claudeExecutable);
+  return launchClaudeRun({
+    sessionId: thread.id,
+    cwd: thread.cwd,
+    prompt,
+    preferences,
+    resume: true,
+  });
+}
+
+export async function runClaudeNewTask(
+  params: {
+    cwd: string;
+    prompt: string;
+    attachments: string[];
+    model?: string;
+    name?: string;
+  },
+  preferences: Pick<Preferences, "claudeExecutable">,
+): Promise<{ sessionId: string; run: ClaudeRun }> {
+  const sessionId = randomUUID();
+  const context = params.attachments.length
+    ? `\n\nLocal context files:\n${params.attachments.map((path) => `- ${path}`).join("\n")}`
+    : "";
+  const run = await launchClaudeRun({
+    sessionId,
+    cwd: params.cwd,
+    prompt: `${params.prompt}${context}`,
+    preferences,
+    model: params.model,
+    name: params.name,
+    resume: false,
+  });
+  return { sessionId, run };
+}
+
+async function launchClaudeRun(params: {
+  sessionId: string;
+  cwd: string;
+  prompt: string;
+  preferences: Pick<Preferences, "claudeExecutable">;
+  resume: boolean;
+  model?: string;
+  name?: string;
+}): Promise<ClaudeRun> {
+  const executable = await findClaudeExecutable(params.preferences.claudeExecutable);
+  const sessionArgs = params.resume
+    ? ["--resume", params.sessionId]
+    : ["--session-id", params.sessionId];
   const child = spawn(
     executable,
     [
-      "--resume",
-      thread.id,
+      ...sessionArgs,
       "--print",
+      "--verbose",
       "--output-format",
-      "text",
+      "stream-json",
+      "--include-partial-messages",
       "--permission-mode",
       "acceptEdits",
+      ...(params.model?.trim() ? ["--model", params.model.trim()] : []),
+      ...(params.name?.trim() ? ["--name", params.name.trim()] : []),
     ],
     {
-      cwd: thread.cwd,
+      cwd: params.cwd,
       env: process.env,
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
-  child.stdout.resume();
-  setRaygentClaudeRunning(thread.id, true);
+  setRaygentClaudeRunning(params.sessionId, true);
+
+  const listeners = new Set<(text: string) => void>();
+  let output = "";
+  let partial = "";
+  let stdoutBuffer = "";
+  const publish = (text: string) => {
+    if (!text || text === output) return;
+    output = text;
+    for (const listener of listeners) listener(output);
+  };
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    stdoutBuffer += chunk;
+    let newline = stdoutBuffer.indexOf("\n");
+    while (newline >= 0) {
+      const line = stdoutBuffer.slice(0, newline).trim();
+      stdoutBuffer = stdoutBuffer.slice(newline + 1);
+      if (line) {
+        try {
+          const next = parseClaudeStreamLine(line, partial);
+          partial = next.partial;
+          if (next.text) publish(next.text);
+        } catch {
+          // Ignore a concurrently written partial JSON line.
+        }
+      }
+      newline = stdoutBuffer.indexOf("\n");
+    }
+  });
 
   let stderrTail = "";
   let stopped = false;
@@ -109,15 +225,15 @@ async function startClaudeRun(
 
   const done = new Promise<void>((resolveDone, reject) => {
     const fail = (error: Error) => {
-      setRaygentClaudeRunning(thread.id, false);
-      runs.delete(thread.id);
+      setRaygentClaudeRunning(params.sessionId, false);
+      runs.delete(params.sessionId);
       reject(error);
     };
     child.once("error", fail);
     child.stdin.once("error", fail);
     child.once("exit", (code, signal) => {
-      setRaygentClaudeRunning(thread.id, false);
-      runs.delete(thread.id);
+      setRaygentClaudeRunning(params.sessionId, false);
+      runs.delete(params.sessionId);
       if (code === 0 || stopped) resolveDone();
       else
         reject(
@@ -129,13 +245,21 @@ async function startClaudeRun(
   const run = {
     child,
     done,
+    get output() {
+      return output;
+    },
+    subscribe: (listener: (text: string) => void) => {
+      listeners.add(listener);
+      if (output) listener(output);
+      return () => listeners.delete(listener);
+    },
     stop: () => {
       stopped = true;
       if (child.exitCode === null) child.kill("SIGINT");
     },
   };
-  runs.set(thread.id, run);
-  child.stdin.end(prompt);
+  runs.set(params.sessionId, run);
+  child.stdin.end(params.prompt);
   return run;
 }
 

@@ -1,10 +1,11 @@
 import type { ThreadStatus } from "../codex/types";
 import type { AgentSource } from "./source";
 
-export type ThreadFilter = "all" | "working" | "attention" | "idle" | AgentSource;
+export type ThreadFilter =
+  "all" | "working" | "attention" | "idle" | AgentSource | `project:${string}`;
 
 export function matchesThreadFilter(
-  entry: { source: AgentSource; status: ThreadStatus },
+  entry: { source: AgentSource; status: ThreadStatus; cwd?: string },
   filter: ThreadFilter,
 ): boolean {
   if (filter === "working")
@@ -14,5 +15,6 @@ export function matchesThreadFilter(
   if (filter === "idle") return entry.status.type !== "active";
   if (filter === "codex-app" || filter === "codex-cli" || filter === "claude-code")
     return entry.source === filter;
+  if (filter.startsWith("project:")) return entry.cwd === filter.slice("project:".length);
   return true;
 }
