@@ -18,6 +18,9 @@ Native macOS Raycast control surface for Codex App, Codex CLI, and Claude Code C
 
 raygent keeps the fast, keyboard-first shape of Raycast while exposing current and past coding-agent threads, live state, messages, file totals, replies, and native handoff.
 
+> [!IMPORTANT]
+> This extension is still in development and neither feature complete nor stable.
+
 ## What works in v1
 
 - Use **raygent** for one unified list, or open dedicated **Codex App Threads**, **Codex CLI Threads**, and **Claude Code Threads** commands.
