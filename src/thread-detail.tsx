@@ -162,6 +162,17 @@ export function ThreadDetail(props: {
   const status = presentStatus(effectiveStatus(thread, live));
   const working = effectiveStatus(thread, live).type === "active";
   const desktopRequests = pendingDesktopRequests(live);
+  const visibleDesktopApprovals = desktopRequests.filter(
+    (request) =>
+      isApprovalRequest(request) || request.method === "item/permissions/requestApproval",
+  );
+  const visibleAppApprovals = appRequests.filter(
+    (request) =>
+      request.method === "item/commandExecution/requestApproval" ||
+      request.method === "item/fileChange/requestApproval" ||
+      request.method === "item/permissions/requestApproval",
+  );
+  const hasVisibleApproval = visibleDesktopApprovals.length + visibleAppApprovals.length > 0;
   const activeTurnId = latestActiveTurnId(thread, live);
   const messages = useMemo(() => conversationMessages(thread, live), [thread, live]);
   const hiddenCount = useMemo(() => hiddenActivityCount(thread, live), [thread, live]);
@@ -309,6 +320,18 @@ export function ThreadDetail(props: {
     setAppRequests((current) => current.filter((request) => request.id !== message.id));
   }
 
+  function appApprovalSummary(message: AppServerMessage): string {
+    if (message.method === "item/permissions/requestApproval") return "Additional permissions";
+    return requestSummary({
+      id: message.id ?? "approval",
+      method: message.method ?? "approval",
+      params:
+        message.params && typeof message.params === "object"
+          ? (message.params as Record<string, unknown>)
+          : {},
+    });
+  }
+
   function actions() {
     return (
       <ActionPanel>
@@ -365,11 +388,13 @@ export function ThreadDetail(props: {
               <Action
                 title="Approve Once"
                 icon={Icon.CheckCircle}
+                shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
                 onAction={() => answerDesktopApproval(request, "accept")}
               />
               <Action
                 title="Approve for Session"
                 icon={Icon.Shield}
+                shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
                 onAction={() => answerDesktopApproval(request, "acceptForSession")}
               />
               <Action
@@ -384,11 +409,13 @@ export function ThreadDetail(props: {
               <Action
                 title="Allow for Turn"
                 icon={Icon.CheckCircle}
+                shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
                 onAction={() => answerDesktopPermissions(request, "turn")}
               />
               <Action
                 title="Allow for Session"
                 icon={Icon.Shield}
+                shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
                 onAction={() => answerDesktopPermissions(request, "session")}
               />
               <Action
@@ -426,11 +453,13 @@ export function ThreadDetail(props: {
                 <Action
                   title="Approve Once"
                   icon={Icon.CheckCircle}
+                  shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
                   onAction={() => answerAppApproval(request, "accept")}
                 />
                 <Action
                   title="Approve for Session"
                   icon={Icon.Shield}
+                  shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
                   onAction={() => answerAppApproval(request, "acceptForSession")}
                 />
                 <Action
@@ -468,11 +497,13 @@ export function ThreadDetail(props: {
                 <Action
                   title="Allow for Turn"
                   icon={Icon.CheckCircle}
+                  shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
                   onAction={() => answerAppPermissions(request, "turn")}
                 />
                 <Action
                   title="Allow for Session"
                   icon={Icon.Shield}
+                  shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
                   onAction={() => answerAppPermissions(request, "session")}
                 />
                 <Action
@@ -655,9 +686,133 @@ export function ThreadDetail(props: {
       filtering={false}
       searchText={draft}
       onSearchTextChange={setDraft}
-      searchBarPlaceholder={working ? "Steer Codex…  ↵ send" : "Message Codex…  ↵ send"}
+      searchBarPlaceholder={
+        hasVisibleApproval && !draft
+          ? "Approval required · select the request below"
+          : working
+            ? "Steer Codex…  ↵ send"
+            : "Message Codex…  ↵ send"
+      }
       actions={actions()}
     >
+      {visibleDesktopApprovals.map((request) => {
+        const permissions = request.method === "item/permissions/requestApproval";
+        const summary = permissions ? "Additional permissions" : requestSummary(request);
+        return (
+          <List.Item
+            key={`desktop-approval:${String(request.id)}`}
+            id={`desktop-approval:${String(request.id)}`}
+            title={summary}
+            subtitle="Approval required · Codex App"
+            icon={{ source: Icon.ExclamationMark, tintColor: Color.Orange }}
+            accessories={[{ tag: { value: "Approve", color: Color.Orange } }]}
+            detail={
+              <List.Item.Detail
+                markdown="# Approval Required\n\nReview this request, then use the visible action button below."
+                metadata={
+                  <List.Item.Detail.Metadata>
+                    <List.Item.Detail.Metadata.Label title="Request" text={summary} />
+                    <List.Item.Detail.Metadata.Label title="Source" text="Codex App" />
+                  </List.Item.Detail.Metadata>
+                }
+              />
+            }
+            actions={
+              <ActionPanel>
+                <ActionPanel.Section title={summary}>
+                  <Action
+                    title={permissions ? "Allow for Turn" : "Approve Once"}
+                    icon={Icon.CheckCircle}
+                    onAction={() =>
+                      permissions
+                        ? answerDesktopPermissions(request, "turn")
+                        : answerDesktopApproval(request, "accept")
+                    }
+                  />
+                  <Action
+                    title={permissions ? "Allow for Session" : "Approve for Session"}
+                    icon={Icon.Shield}
+                    onAction={() =>
+                      permissions
+                        ? answerDesktopPermissions(request, "session")
+                        : answerDesktopApproval(request, "acceptForSession")
+                    }
+                  />
+                  <Action
+                    title="Decline"
+                    icon={Icon.XMarkCircle}
+                    style={Action.Style.Destructive}
+                    onAction={() =>
+                      permissions
+                        ? answerDesktopPermissions(request, "decline")
+                        : answerDesktopApproval(request, "decline")
+                    }
+                  />
+                </ActionPanel.Section>
+              </ActionPanel>
+            }
+          />
+        );
+      })}
+      {visibleAppApprovals.map((request) => {
+        const permissions = request.method === "item/permissions/requestApproval";
+        const summary = appApprovalSummary(request);
+        return (
+          <List.Item
+            key={`app-approval:${String(request.id)}`}
+            id={`app-approval:${String(request.id)}`}
+            title={summary}
+            subtitle="Approval required · Codex app-server"
+            icon={{ source: Icon.ExclamationMark, tintColor: Color.Orange }}
+            accessories={[{ tag: { value: "Approve", color: Color.Orange } }]}
+            detail={
+              <List.Item.Detail
+                markdown="# Approval Required\n\nReview this request, then use the visible action button below."
+                metadata={
+                  <List.Item.Detail.Metadata>
+                    <List.Item.Detail.Metadata.Label title="Request" text={summary} />
+                    <List.Item.Detail.Metadata.Label title="Source" text="Codex app-server" />
+                  </List.Item.Detail.Metadata>
+                }
+              />
+            }
+            actions={
+              <ActionPanel>
+                <ActionPanel.Section title={summary}>
+                  <Action
+                    title={permissions ? "Allow for Turn" : "Approve Once"}
+                    icon={Icon.CheckCircle}
+                    onAction={() =>
+                      permissions
+                        ? answerAppPermissions(request, "turn")
+                        : answerAppApproval(request, "accept")
+                    }
+                  />
+                  <Action
+                    title={permissions ? "Allow for Session" : "Approve for Session"}
+                    icon={Icon.Shield}
+                    onAction={() =>
+                      permissions
+                        ? answerAppPermissions(request, "session")
+                        : answerAppApproval(request, "acceptForSession")
+                    }
+                  />
+                  <Action
+                    title="Decline"
+                    icon={Icon.XMarkCircle}
+                    style={Action.Style.Destructive}
+                    onAction={() =>
+                      permissions
+                        ? answerAppPermissions(request, "decline")
+                        : answerAppApproval(request, "decline")
+                    }
+                  />
+                </ActionPanel.Section>
+              </ActionPanel>
+            }
+          />
+        );
+      })}
       {messages.length ? (
         messages.map((message) => (
           <List.Item

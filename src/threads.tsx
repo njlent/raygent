@@ -348,9 +348,32 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
         ]}
         actions={
           <ActionPanel>
+            {approval ? (
+              <>
+                <Action
+                  title="Approve Once"
+                  icon={Icon.CheckCircle}
+                  shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
+                  onAction={() => answerApproval("accept")}
+                />
+                <Action
+                  title="Approve for Session"
+                  icon={Icon.Shield}
+                  shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
+                  onAction={() => answerApproval("acceptForSession")}
+                />
+                <Action
+                  title="Decline Approval"
+                  icon={Icon.XMarkCircle}
+                  style={Action.Style.Destructive}
+                  onAction={() => answerApproval("decline")}
+                />
+              </>
+            ) : null}
             <Action.Push
               title="Open Thread"
               icon={Icon.Sidebar}
+              shortcut={approval ? Keyboard.Shortcut.Common.Open : undefined}
               target={
                 entry.claude ? (
                   <ClaudeThreadDetail initialThread={entry.claude} preferences={preferences} />
@@ -364,26 +387,6 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
                 )
               }
             />
-            {approval ? (
-              <>
-                <Action
-                  title="Approve Once"
-                  icon={Icon.CheckCircle}
-                  onAction={() => answerApproval("accept")}
-                />
-                <Action
-                  title="Approve for Session"
-                  icon={Icon.Shield}
-                  onAction={() => answerApproval("acceptForSession")}
-                />
-                <Action
-                  title="Decline Approval"
-                  icon={Icon.XMarkCircle}
-                  style={Action.Style.Destructive}
-                  onAction={() => answerApproval("decline")}
-                />
-              </>
-            ) : null}
             <Action.Push
               title="New Agent Task"
               icon={Icon.Plus}

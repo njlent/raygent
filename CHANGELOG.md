@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fixed Attention Center updates for new approval requests and added direct approval actions and shortcuts in raygent.
 - Enabled unified-list project grouping by default while keeping it configurable.
 - Fixed unified-list memory growth from retaining Codex desktop snapshots after moving selection.
 - Distinguished Codex App, Codex CLI, and Claude Code when starting tasks, with live harness-specific model, effort, and permission discovery.

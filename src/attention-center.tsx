@@ -101,22 +101,27 @@ export default function AttentionCenterCommand() {
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    void Promise.allSettled([
-      AppServerClient.connect(preferences).then(async (client) => {
-        try {
-          return await client.listThreads(
-            Number(preferences.threadLimit || 50),
-            false,
-            undefined,
-            false,
-          );
-        } finally {
-          client.dispose();
-        }
-      }),
-      loadClaudeThreads(Number(preferences.threadLimit || 50)),
-    ])
-      .then(async ([codexResult, claudeResult]) => {
+    let refreshing = false;
+
+    const refresh = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const [codexResult, claudeResult] = await Promise.allSettled([
+          AppServerClient.connect(preferences).then(async (client) => {
+            try {
+              return await client.listThreads(
+                Number(preferences.threadLimit || 50),
+                false,
+                undefined,
+                false,
+              );
+            } finally {
+              client.dispose();
+            }
+          }),
+          loadClaudeThreads(Number(preferences.threadLimit || 50)),
+        ]);
         if (!active) return;
         const codex = codexResult.status === "fulfilled" ? codexResult.value : [];
         const claude = claudeResult.status === "fulfilled" ? claudeResult.value : [];
@@ -147,13 +152,19 @@ export default function AttentionCenterCommand() {
         if (preferences.attentionNotifications !== false) {
           await notifyTransitions(next).catch(() => undefined);
         }
-      })
-      .catch((cause) => {
+      } catch (cause) {
         if (active) setError(cause instanceof Error ? cause.message : String(cause));
-      })
-      .finally(() => active && setIsLoading(false));
+      } finally {
+        refreshing = false;
+        if (active) setIsLoading(false);
+      }
+    };
+
+    void refresh();
+    const timer = setInterval(() => void refresh(), 5_000);
     return () => {
       active = false;
+      clearInterval(timer);
     };
   }, [enabled, preferences.attentionNotifications, preferences.threadLimit]);
 

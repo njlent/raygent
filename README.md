@@ -35,9 +35,9 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 - See Codex-style file totals with files changed, additions, and deletions in the information pane.
 - Send a new message to an idle thread or steer a running turn.
 - Stop the current turn.
-- Approve or decline command and file-change requests.
+- Approve pending command and file-change requests directly with Return in the unified list, or `Command-Shift-A` inside a thread.
 - Answer Codex user-input questions.
-- Monitor approvals, input requests, completions, and failures from the configurable menu-bar Attention Center.
+- Monitor approvals, input requests, completions, and failures from the configurable menu-bar Attention Center, refreshed every five seconds.
 - Inspect command output, tool inputs, reasoning summaries, changed files, and Codex diffs.
 - Stream Claude Code responses while a Raycast-started turn is running.
 - Export a transcript, copy a focused handoff prompt, or start the handoff in the other agent.
