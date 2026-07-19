@@ -316,6 +316,11 @@ export default function AttentionCenterCommand() {
   const selected = selectAttentionEntries(entries, recentActivity, recentCount);
   const attentionCount = selected.active.filter((entry) => needsAttention(entry.status)).length;
   const visibleError = [connectionError, error].filter(Boolean).join(" · ");
+  const menuBarIcon = attentionCount
+    ? Icon.ExclamationMark
+    : selected.active.length
+      ? Icon.CircleProgress
+      : "prism_icon.svg";
 
   async function openEntry(entry: AttentionEntry) {
     await launchCommand({
@@ -340,7 +345,7 @@ export default function AttentionCenterCommand() {
 
   return (
     <MenuBarExtra
-      icon={{ source: "prism_icon.svg", tintColor: Color.PrimaryText }}
+      icon={{ source: menuBarIcon, tintColor: Color.PrimaryText }}
       title={selected.active.length ? String(selected.active.length) : undefined}
       tooltip={`${selected.active.length} active · ${attentionCount} need attention`}
       isLoading={isLoading}
