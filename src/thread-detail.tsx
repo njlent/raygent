@@ -54,6 +54,7 @@ import {
   renderRepositoryMarkdown,
   type RepositoryContext,
 } from "./agents/repository";
+import { approvalDetails, type ApprovalDetails } from "./codex/approval";
 
 export function ThreadDetail(props: {
   initialThread: CodexThread;
@@ -318,18 +319,6 @@ export function ThreadDetail(props: {
       scope: scope === "session" ? "session" : "turn",
     });
     setAppRequests((current) => current.filter((request) => request.id !== message.id));
-  }
-
-  function appApprovalSummary(message: AppServerMessage): string {
-    if (message.method === "item/permissions/requestApproval") return "Additional permissions";
-    return requestSummary({
-      id: message.id ?? "approval",
-      method: message.method ?? "approval",
-      params:
-        message.params && typeof message.params === "object"
-          ? (message.params as Record<string, unknown>)
-          : {},
-    });
   }
 
   function actions() {
@@ -606,7 +595,7 @@ export function ThreadDetail(props: {
     );
   }
 
-  function detailMetadata(turnId: string) {
+  function detailMetadata(turnId?: string, approval?: ApprovalDetails) {
     const changes = fileChangeStats(thread, live, turnId);
     return (
       <List.Item.Detail.Metadata>
@@ -630,6 +619,38 @@ export function ThreadDetail(props: {
           </List.Item.Detail.Metadata.TagList>
         ) : null}
         <List.Item.Detail.Metadata.Separator />
+        {approval ? (
+          <>
+            <List.Item.Detail.Metadata.Label
+              title="Approval"
+              text={approval.kind}
+              icon={Icon.ExclamationMark}
+            />
+            <List.Item.Detail.Metadata.Label title="Request" text={approval.summary} />
+            {approval.reason ? (
+              <List.Item.Detail.Metadata.Label title="Reason" text={approval.reason} />
+            ) : null}
+            {approval.cwd ? (
+              <List.Item.Detail.Metadata.Label
+                title="Requested CWD"
+                text={approval.cwd}
+                icon={Icon.Folder}
+              />
+            ) : null}
+            {approval.grantRoot ? (
+              <List.Item.Detail.Metadata.Label
+                title="Write Root"
+                text={approval.grantRoot}
+                icon={Icon.Folder}
+              />
+            ) : null}
+            {approval.environment ? (
+              <List.Item.Detail.Metadata.Label title="Environment" text={approval.environment} />
+            ) : null}
+            <List.Item.Detail.Metadata.Label title="Approval Source" text={approval.source} />
+            <List.Item.Detail.Metadata.Separator />
+          </>
+        ) : null}
         <List.Item.Detail.Metadata.Label title="Project" text={thread.cwd} icon={Icon.Folder} />
         {repository ? (
           <List.Item.Detail.Metadata.Label
@@ -697,29 +718,24 @@ export function ThreadDetail(props: {
     >
       {visibleDesktopApprovals.map((request) => {
         const permissions = request.method === "item/permissions/requestApproval";
-        const summary = permissions ? "Additional permissions" : requestSummary(request);
+        const details = approvalDetails(request.method, request.params, "Codex App");
         return (
           <List.Item
             key={`desktop-approval:${String(request.id)}`}
             id={`desktop-approval:${String(request.id)}`}
-            title={summary}
+            title={details.summary}
             subtitle="Approval required · Codex App"
             icon={{ source: Icon.ExclamationMark, tintColor: Color.Orange }}
             accessories={[{ tag: { value: "Approve", color: Color.Orange } }]}
             detail={
               <List.Item.Detail
-                markdown="# Approval Required\n\nReview this request, then use the visible action button below."
-                metadata={
-                  <List.Item.Detail.Metadata>
-                    <List.Item.Detail.Metadata.Label title="Request" text={summary} />
-                    <List.Item.Detail.Metadata.Label title="Source" text="Codex App" />
-                  </List.Item.Detail.Metadata>
-                }
+                markdown={details.markdown}
+                metadata={detailMetadata(details.turnId ?? activeTurnId ?? undefined, details)}
               />
             }
             actions={
               <ActionPanel>
-                <ActionPanel.Section title={summary}>
+                <ActionPanel.Section title={details.summary}>
                   <Action
                     title={permissions ? "Allow for Turn" : "Approve Once"}
                     icon={Icon.CheckCircle}
@@ -756,29 +772,28 @@ export function ThreadDetail(props: {
       })}
       {visibleAppApprovals.map((request) => {
         const permissions = request.method === "item/permissions/requestApproval";
-        const summary = appApprovalSummary(request);
+        const params =
+          request.params && typeof request.params === "object"
+            ? (request.params as Record<string, unknown>)
+            : {};
+        const details = approvalDetails(request.method ?? "approval", params, "Codex app-server");
         return (
           <List.Item
             key={`app-approval:${String(request.id)}`}
             id={`app-approval:${String(request.id)}`}
-            title={summary}
+            title={details.summary}
             subtitle="Approval required · Codex app-server"
             icon={{ source: Icon.ExclamationMark, tintColor: Color.Orange }}
             accessories={[{ tag: { value: "Approve", color: Color.Orange } }]}
             detail={
               <List.Item.Detail
-                markdown="# Approval Required\n\nReview this request, then use the visible action button below."
-                metadata={
-                  <List.Item.Detail.Metadata>
-                    <List.Item.Detail.Metadata.Label title="Request" text={summary} />
-                    <List.Item.Detail.Metadata.Label title="Source" text="Codex app-server" />
-                  </List.Item.Detail.Metadata>
-                }
+                markdown={details.markdown}
+                metadata={detailMetadata(details.turnId ?? activeTurnId ?? undefined, details)}
               />
             }
             actions={
               <ActionPanel>
-                <ActionPanel.Section title={summary}>
+                <ActionPanel.Section title={details.summary}>
                   <Action
                     title={permissions ? "Allow for Turn" : "Approve Once"}
                     icon={Icon.CheckCircle}

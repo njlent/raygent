@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Expanded approval rows with structured request context and the full thread state, changes, project, Git, model, and transport metadata.
 - Restored Return in the overview to always open a thread instead of approving it.
 - Preserved the lightweight last-known Codex App `Ready` state after its row loses focus.
 - Kept active Codex App task states live after their rows lose focus, without retaining completed snapshots.

@@ -4,6 +4,7 @@ import test from "node:test";
 import { exportThreadMarkdown, handoffPrompt } from "../src/agents/export";
 import { repositoryWebUrl } from "../src/agents/repository";
 import { parseClaudeCapabilities, parseClaudeStreamLine } from "../src/claude/runner";
+import { approvalDetails } from "../src/codex/approval";
 import { userInput } from "../src/codex/controller";
 
 test("builds native Codex image and file context", () => {
@@ -58,6 +59,25 @@ test("discovers Claude models, efforts, and permissions from installed CLI help"
     ["acceptEdits", "bypassPermissions", "plan"],
   );
   assert.match(capabilities.permissions[1].title, /Dangerous/);
+});
+
+test("renders command approval context as structured markdown", () => {
+  const details = approvalDetails(
+    "item/commandExecution/requestApproval",
+    {
+      command: "/bin/zsh -lc 'npm test'",
+      cwd: "/tmp/project",
+      reason: "Run the project test suite",
+      additionalPermissions: { network: { enabled: true } },
+    },
+    "Codex App",
+  );
+
+  assert.match(details.markdown, /^# Command Approval\n\n/);
+  assert.match(details.markdown, /```shell\n\/bin\/zsh/);
+  assert.match(details.markdown, /## Reason\n\nRun the project test suite/);
+  assert.match(details.markdown, /## Working Directory/);
+  assert.equal(details.summary, "/bin/zsh -lc 'npm test'");
 });
 
 test("exports conversation and compact handoff context", () => {
