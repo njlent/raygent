@@ -138,10 +138,30 @@ export type Preferences = {
 };
 
 export type NewTaskOptions = {
-  source: "codex" | "claude";
+  source: NewTaskSource;
   cwd: string;
   prompt: string;
   attachments: string[];
   model?: string;
+  effort?: string;
+  permission?: string;
   name?: string;
+};
+
+export type NewTaskSource = "codex-app" | "codex-cli" | "claude";
+
+export type HarnessModelOption = {
+  value: string;
+  title: string;
+  description?: string;
+  efforts: string[];
+  defaultEffort?: string;
+};
+
+export type HarnessOption = { value: string; title: string; description?: string };
+
+export type HarnessCapabilities = {
+  models: HarnessModelOption[];
+  permissions: HarnessOption[];
+  efforts: string[];
 };

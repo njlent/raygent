@@ -3,10 +3,11 @@ import { randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { promisify } from "node:util";
 
-import type { Preferences } from "../codex/types";
+import type { HarnessCapabilities, Preferences } from "../codex/types";
 import type { ClaudeThread } from "./types";
 import { openTerminalCommand } from "../agents/terminal";
 import { claudeConfigDir, isClaudeSessionLive, setRaygentClaudeRunning } from "./history";
@@ -16,6 +17,7 @@ const CLAUDE_CANDIDATES = [
   "/opt/homebrew/bin/claude",
   "/usr/local/bin/claude",
 ];
+const execFileAsync = promisify(execFile);
 
 function expandHome(path: string): string {
   if (path === "~") return homedir();
@@ -132,6 +134,8 @@ export async function runClaudeNewTask(
     prompt: string;
     attachments: string[];
     model?: string;
+    effort?: string;
+    permission?: string;
     name?: string;
   },
   preferences: Pick<Preferences, "claudeExecutable">,
@@ -146,6 +150,8 @@ export async function runClaudeNewTask(
     prompt: `${params.prompt}${context}`,
     preferences,
     model: params.model,
+    effort: params.effort,
+    permissionMode: params.permission,
     name: params.name,
     resume: false,
   });
@@ -159,6 +165,8 @@ async function launchClaudeRun(params: {
   preferences: Pick<Preferences, "claudeExecutable">;
   resume: boolean;
   model?: string;
+  effort?: string;
+  permissionMode?: string;
   name?: string;
 }): Promise<ClaudeRun> {
   const executable = await findClaudeExecutable(params.preferences.claudeExecutable);
@@ -175,8 +183,9 @@ async function launchClaudeRun(params: {
       "stream-json",
       "--include-partial-messages",
       "--permission-mode",
-      "acceptEdits",
+      params.permissionMode?.trim() || "acceptEdits",
       ...(params.model?.trim() ? ["--model", params.model.trim()] : []),
+      ...(params.effort?.trim() ? ["--effort", params.effort.trim()] : []),
       ...(params.name?.trim() ? ["--name", params.name.trim()] : []),
     ],
     {
@@ -261,6 +270,61 @@ async function launchClaudeRun(params: {
   runs.set(params.sessionId, run);
   child.stdin.end(params.prompt);
   return run;
+}
+
+function optionBlock(help: string, flag: string): string {
+  const start = help.indexOf(`  ${flag}`);
+  if (start < 0) return "";
+  const rest = help.slice(start);
+  const next = rest.slice(1).search(/\n {2}-(?:-|\w)/);
+  return next < 0 ? rest : rest.slice(0, next + 1);
+}
+
+function titleCaseOption(value: string): string {
+  return value
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replaceAll("-", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+export function parseClaudeCapabilities(help: string): HarnessCapabilities {
+  const modelBlock = optionBlock(help, "--model");
+  const effortBlock = optionBlock(help, "--effort");
+  const permissionBlock = optionBlock(help, "--permission-mode");
+  const efforts = [
+    ...new Set(
+      (effortBlock.match(/\(([^)]+)\)/)?.[1] ?? "")
+        .split(",")
+        .map((value) => value.trim())
+        .filter((value) => /^[a-z][a-z0-9-]*$/i.test(value)),
+    ),
+  ];
+  const modelValues = [...modelBlock.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  const permissionValues = [...permissionBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  return {
+    models: [...new Set(modelValues)].map((value) => ({
+      value,
+      title: titleCaseOption(value),
+      efforts,
+    })),
+    efforts,
+    permissions: [...new Set(permissionValues)].map((value) => ({
+      value,
+      title:
+        value === "bypassPermissions" ? "Bypass Permissions (Dangerous)" : titleCaseOption(value),
+    })),
+  };
+}
+
+export async function discoverClaudeCapabilities(
+  preferences: Pick<Preferences, "claudeExecutable">,
+): Promise<HarnessCapabilities> {
+  const executable = await findClaudeExecutable(preferences.claudeExecutable);
+  const { stdout, stderr } = await execFileAsync(executable, ["--help"], {
+    timeout: 10_000,
+    maxBuffer: 1_024 * 1_024,
+  });
+  return parseClaudeCapabilities(stdout || stderr);
 }
 
 export async function resumeClaudeInTerminal(

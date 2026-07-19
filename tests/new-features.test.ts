@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { exportThreadMarkdown, handoffPrompt } from "../src/agents/export";
 import { repositoryWebUrl } from "../src/agents/repository";
-import { parseClaudeStreamLine } from "../src/claude/runner";
+import { parseClaudeCapabilities, parseClaudeStreamLine } from "../src/claude/runner";
 import { userInput } from "../src/codex/controller";
 
 test("builds native Codex image and file context", () => {
@@ -36,6 +36,28 @@ test("parses partial and final Claude stream events", () => {
   assert.equal(first.text, "Hel");
   assert.equal(second.text, "Hello");
   assert.equal(final.text, "Hello!");
+});
+
+test("discovers Claude models, efforts, and permissions from installed CLI help", () => {
+  const capabilities = parseClaudeCapabilities(`
+  --effort <level>                      Effort level
+                                        (low, medium, high, xhigh)
+  --model <model>                       Model alias (e.g. 'fable', 'opus', or 'sonnet')
+  --permission-mode <mode>              Permission mode
+                                        (choices: "acceptEdits", "bypassPermissions", "plan")
+  --version                             Print version
+`);
+
+  assert.deepEqual(
+    capabilities.models.map((option) => option.value),
+    ["fable", "opus", "sonnet"],
+  );
+  assert.deepEqual(capabilities.efforts, ["low", "medium", "high", "xhigh"]);
+  assert.deepEqual(
+    capabilities.permissions.map((option) => option.value),
+    ["acceptEdits", "bypassPermissions", "plan"],
+  );
+  assert.match(capabilities.permissions[1].title, /Dangerous/);
 });
 
 test("exports conversation and compact handoff context", () => {

@@ -50,8 +50,8 @@
     {
       "name": "new-task",
       "title": "New Agent Task",
-      "subtitle": "Codex or Claude Code",
-      "description": "Start a coding-agent task with project and file context",
+      "subtitle": "Codex App, CLI, or Claude",
+      "description": "Start a harness-specific task with live model and permission options",
       "icon": "icon_prism-big.png",
       "mode": "view"
     },

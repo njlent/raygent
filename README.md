@@ -23,7 +23,7 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 ## What works in v1
 
 - Use **raygent** for one unified list, or open dedicated **Codex App Threads**, **Codex CLI Threads**, and **Claude Code Threads** commands.
-- Start a new Codex or Claude Code task with a project, optional model, task name, and local file context.
+- Start a distinct Codex App, Codex CLI, or Claude Code task with a project, task name, local file context, and live harness-specific model, effort, and permission choices.
 - Browse and search current, past, and archived Codex threads plus local Claude Code history.
 - Optionally group the unified list by project; project grouping is disabled by default.
 - Sort every thread list strictly by last-updated date, newest first.
@@ -108,6 +108,6 @@ npm run build
 - Local macOS threads only; remote hosts and Windows are later work.
 - Codex receives local images and file mentions natively. Claude Code receives selected local paths as explicit task context.
 - Claude Code sessions active in another terminal are read-only in Raycast to avoid concurrent writers; resume them in Terminal to interact.
-- Claude replies sent inside Raycast use Claude Code's `acceptEdits` permission mode. Resume in Terminal for commands requiring interactive approval.
+- New Claude tasks default to `acceptEdits`; the new-task form can select any permission mode exposed by the installed CLI. Resume in Terminal for interactive approval flows.
 - Claude file totals come from recorded `Edit` and `Write` tool calls. Exact line totals appear for `Edit`; `Write` and shell-driven changes cannot provide reliable line deltas.
 - A Raycast Store profile handle must be set in `author` before publication. The current manifest keeps the repository owner's intended handle.

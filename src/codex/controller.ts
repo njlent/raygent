@@ -1,15 +1,21 @@
 import type {
   AppServerMessage,
   CodexThread,
+  HarnessCapabilities,
   DesktopRequest,
   JsonRpcId,
   LiveThread,
   Preferences,
+  NewTaskSource,
   UserInput,
 } from "./types";
-import { AppServerClient, getAppServer } from "./app-server-client";
+import {
+  AppServerClient,
+  BUNDLED_CODEX,
+  findCodexExecutable,
+  getAppServer,
+} from "./app-server-client";
 import { DesktopIpcClient, getDesktopIpc } from "./desktop-ipc-client";
-import { findCodexExecutable } from "./app-server-client";
 import { openTerminalCommand } from "../agents/terminal";
 
 export type ControllerClients = {
@@ -53,15 +59,90 @@ export function userInput(text: string, attachments: string[]): UserInput[] {
 }
 
 export async function startCodexTask(
-  clients: ControllerClients,
-  params: { cwd: string; prompt: string; attachments: string[]; model?: string; name?: string },
+  source: Extract<NewTaskSource, "codex-app" | "codex-cli">,
+  params: {
+    cwd: string;
+    prompt: string;
+    attachments: string[];
+    model?: string;
+    effort?: string;
+    permission?: string;
+    name?: string;
+  },
+  preferences: Pick<Preferences, "codexExecutable">,
 ): Promise<CodexThread> {
-  return clients.appServer.startThread({
+  const appServer = await getHarnessAppServer(source, preferences);
+  return appServer.startThread({
     cwd: params.cwd,
     input: userInput(params.prompt, params.attachments),
     model: params.model,
+    effort: params.effort,
+    permissions: params.permission,
     name: params.name,
+    source: source === "codex-cli" ? "cli" : "appServer",
   });
+}
+
+const harnessClients = new Map<string, Promise<AppServerClient>>();
+
+async function harnessExecutable(
+  source: Extract<NewTaskSource, "codex-app" | "codex-cli">,
+  preferences: Pick<Preferences, "codexExecutable">,
+): Promise<string> {
+  if (source === "codex-app") return BUNDLED_CODEX;
+  return findCodexExecutable(preferences.codexExecutable, false);
+}
+
+async function getHarnessAppServer(
+  source: Extract<NewTaskSource, "codex-app" | "codex-cli">,
+  preferences: Pick<Preferences, "codexExecutable">,
+): Promise<AppServerClient> {
+  const executable = await harnessExecutable(source, preferences);
+  const key = `${source}:${executable}`;
+  let client = harnessClients.get(key);
+  if (!client) {
+    client = AppServerClient.connectExecutable(executable);
+    harnessClients.set(key, client);
+    void client.then(
+      (connected) => connected.once("exit", () => harnessClients.delete(key)),
+      () => harnessClients.delete(key),
+    );
+  }
+  return client;
+}
+
+export async function discoverCodexCapabilities(
+  source: Extract<NewTaskSource, "codex-app" | "codex-cli">,
+  cwd: string | undefined,
+  preferences: Pick<Preferences, "codexExecutable">,
+): Promise<HarnessCapabilities> {
+  const executable = await harnessExecutable(source, preferences);
+  const client = await AppServerClient.connectExecutable(executable);
+  try {
+    const [models, permissions] = await Promise.all([
+      client.listModels(),
+      client.listPermissionProfiles(cwd),
+    ]);
+    return {
+      models: models.map((model) => ({
+        value: model.model,
+        title: `${model.displayName}${model.isDefault ? " (Default)" : ""}`,
+        description: model.description,
+        efforts: model.supportedReasoningEfforts.map((option) => option.reasoningEffort),
+        defaultEffort: model.defaultReasoningEffort,
+      })),
+      permissions: permissions
+        .filter((profile) => profile.allowed)
+        .map((profile) => ({
+          value: profile.id,
+          title: profile.id,
+          description: profile.description ?? undefined,
+        })),
+      efforts: [],
+    };
+  } finally {
+    client.dispose();
+  }
 }
 
 export async function interruptThread(

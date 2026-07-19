@@ -262,7 +262,7 @@ export function ClaudeThreadDetail(props: {
             target={
               <NewTaskForm
                 defaults={{
-                  source: "codex",
+                  source: "codex-app",
                   cwd: thread.cwd,
                   prompt: handoff,
                   name: `${thread.title} handoff`,
