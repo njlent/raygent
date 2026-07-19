@@ -36,6 +36,7 @@ type AttentionEntry = {
   key: string;
   id: string;
   title: string;
+  cwd: string;
   source: AgentSource;
   status: ThreadStatus;
   updatedAt: number;
@@ -283,6 +284,7 @@ export default function AttentionCenterCommand() {
           key: `codex:${thread.id}`,
           id: thread.id,
           title: threadTitle(thread),
+          cwd: thread.cwd,
           source: codexThreadSource(thread),
           status: effectiveAttentionStatus(thread.status, desktopStatuses[thread.id]),
           updatedAt: thread.updatedAt,
@@ -291,6 +293,7 @@ export default function AttentionCenterCommand() {
           key: `claude:${thread.id}`,
           id: thread.id,
           title: thread.title,
+          cwd: thread.cwd,
           source: "claude-code" as const,
           status: thread.status,
           updatedAt: thread.updatedAt,
@@ -332,11 +335,13 @@ export default function AttentionCenterCommand() {
 
   function renderEntry(entry: AttentionEntry) {
     const status = presentStatus(entry.status);
+    const project = entry.cwd.split("/").filter(Boolean).at(-1) ?? entry.cwd;
     return (
       <MenuBarExtra.Item
         key={entry.key}
         title={entry.title}
-        subtitle={`${status.label} · ${sourceLabel(entry.source)}`}
+        subtitle={project}
+        tooltip={`${sourceLabel(entry.source)} · ${entry.cwd}`}
         icon={{ source: status.icon, tintColor: status.color }}
         onAction={() => openEntry(entry)}
       />

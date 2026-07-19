@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Replaced written Attention Center state labels with project names while retaining state icons.
 - Added a system-tinted prism idle icon and outlined working indicator to the Attention Center menu-bar item.
 - Rebuilt the Attention Center around live active tasks, configurable recent-active history, and direct thread opening inside raygent.
 - Prevented live-thread out-of-memory crashes by generating exports and bounded activity reports only when opened or copied.
