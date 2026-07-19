@@ -46,6 +46,31 @@
       "description": "Browse and continue current and past Claude Code sessions",
       "icon": "icon_claude.png",
       "mode": "view"
+    },
+    {
+      "name": "new-task",
+      "title": "New Agent Task",
+      "subtitle": "Codex App, CLI, or Claude",
+      "description": "Start a harness-specific task with live model and permission options",
+      "icon": "icon_prism-big.png",
+      "mode": "view"
+    },
+    {
+      "name": "diagnostics",
+      "title": "raygent Diagnostics",
+      "subtitle": "Check local agent connections",
+      "description": "Inspect Codex, Claude Code, history, and IPC health",
+      "icon": "icon_prism-big.png",
+      "mode": "view"
+    },
+    {
+      "name": "attention-center",
+      "title": "Agent Attention Center",
+      "subtitle": "Approvals, input, and completions",
+      "description": "Monitor agent tasks that need attention from the menu bar",
+      "icon": "icon_prism-big.png",
+      "mode": "menu-bar",
+      "interval": "10s"
     }
   ],
   "preferences": [
@@ -95,6 +120,59 @@
       "required": false,
       "default": false,
       "label": "Show subagents"
+    },
+    {
+      "name": "attentionCenter",
+      "title": "Attention Center",
+      "description": "Prioritize tasks needing approval or input and show the menu-bar monitor.",
+      "type": "checkbox",
+      "required": false,
+      "default": true,
+      "label": "Enable attention center"
+    },
+    {
+      "name": "attentionNotifications",
+      "title": "Agent Notifications",
+      "description": "Notify when tasks need attention, complete, or fail.",
+      "type": "checkbox",
+      "required": false,
+      "default": true,
+      "label": "Show agent status notifications"
+    },
+    {
+      "name": "attentionRecentCount",
+      "title": "Recent Active Threads",
+      "description": "Number of previously active threads kept in the Attention Center menu.",
+      "type": "dropdown",
+      "required": true,
+      "default": "5",
+      "data": [
+        {
+          "title": "Off",
+          "value": "0"
+        },
+        {
+          "title": "3",
+          "value": "3"
+        },
+        {
+          "title": "5",
+          "value": "5"
+        },
+        {
+          "title": "10",
+          "value": "10"
+        }
+      ]
+    },
+    {
+      "name": "groupByProject",
+      "title": "Project Grouping",
+      "description": "Group the unified thread list by working directory instead of one timeline.",
+      "type": "checkbox",
+      "required": false,
+      "default": true,
+      "label": "Group threads by project"
     }
   ],
   "scripts": {

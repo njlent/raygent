@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { claudeFileStats, parseClaudeHistory } from "../src/claude/history";
-import type { ClaudeHistoryRecord } from "../src/claude/types";
+import { claudeFileStats, parseClaudeHistory, renderClaudeActivity } from "../src/claude/history";
+import type { ClaudeHistoryRecord, ClaudeThread } from "../src/claude/types";
 
 test("parses Claude history into newest-first chat with hidden tools", () => {
   const records: ClaudeHistoryRecord[] = [
@@ -76,6 +76,34 @@ test("parses Claude history into newest-first chat with hidden tools", () => {
     thread.activities.map((activity) => activity.label),
     ["Reasoning", "Edit"],
   );
+});
+
+test("bounds Claude activity reports to recent events", () => {
+  const thread: ClaudeThread = {
+    id: "large-session",
+    filePath: "/tmp/large-session.jsonl",
+    title: "Large session",
+    preview: "Large session",
+    cwd: "/tmp/project",
+    createdAt: 1,
+    updatedAt: 2,
+    status: { type: "idle" },
+    messages: [],
+    activities: Array.from({ length: 250 }, (_, index) => ({
+      turnId: `turn-${index}`,
+      label: `Tool ${index}`,
+      kind: "tool" as const,
+      detail: `${index}:${"x".repeat(4_000)}`,
+    })),
+    fileChanges: [],
+  };
+
+  const report = renderClaudeActivity(thread);
+
+  assert.ok(report.length < 500_000);
+  assert.match(report, /Showing the latest \d+ of 250 hidden events/);
+  assert.match(report, /Tool 249/);
+  assert.doesNotMatch(report, /Tool 0\n/);
 });
 
 test("renders only the current Claude branch and counts changed lines", () => {

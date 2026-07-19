@@ -1,0 +1,302 @@
+import {
+  Action,
+  ActionPanel,
+  Alert,
+  Form,
+  Icon,
+  Keyboard,
+  Toast,
+  closeMainWindow,
+  confirmAlert,
+  getPreferenceValues,
+  showToast,
+  useNavigation,
+} from "@raycast/api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { discoverCodexCapabilities, startCodexTask } from "./codex/controller";
+import type {
+  HarnessCapabilities,
+  NewTaskOptions,
+  NewTaskSource,
+  Preferences,
+} from "./codex/types";
+import { discoverClaudeCapabilities, runClaudeNewTask } from "./claude/runner";
+
+const DEFAULT_VALUE = "__harness_default__";
+const EMPTY_CAPABILITIES: HarnessCapabilities = { models: [], permissions: [], efforts: [] };
+
+export type CreatedTask = { source: NewTaskOptions["source"]; id: string; cwd: string };
+
+export function NewTaskForm(props: {
+  onCreated?: (task: CreatedTask) => Promise<void> | void;
+  defaults?: Partial<Pick<NewTaskOptions, "source" | "cwd" | "prompt" | "name">>;
+  closeAfterCreate?: "pop" | "window";
+}) {
+  const preferences = getPreferenceValues<Preferences>();
+  const { pop } = useNavigation();
+  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+  const [source, setSource] = useState<NewTaskSource>(props.defaults?.source ?? "codex-app");
+  const [cwd, setCwd] = useState(props.defaults?.cwd ?? "");
+  const [model, setModel] = useState(DEFAULT_VALUE);
+  const [effort, setEffort] = useState(DEFAULT_VALUE);
+  const [permission, setPermission] = useState(DEFAULT_VALUE);
+  const [capabilities, setCapabilities] = useState(EMPTY_CAPABILITIES);
+  const [capabilityError, setCapabilityError] = useState<string>();
+  const [isLoadingCapabilities, setIsLoadingCapabilities] = useState(true);
+  const discoveryGeneration = useRef(0);
+
+  const refreshCapabilities = useCallback(async () => {
+    const generation = ++discoveryGeneration.current;
+    setIsLoadingCapabilities(true);
+    setCapabilityError(undefined);
+    try {
+      const next =
+        source === "claude"
+          ? await discoverClaudeCapabilities(preferences)
+          : await discoverCodexCapabilities(source, cwd || undefined, preferences);
+      if (generation !== discoveryGeneration.current) return;
+      setCapabilities(next);
+      setModel((current) =>
+        current === DEFAULT_VALUE || next.models.some((option) => option.value === current)
+          ? current
+          : DEFAULT_VALUE,
+      );
+      setPermission((current) =>
+        current === DEFAULT_VALUE || next.permissions.some((option) => option.value === current)
+          ? current
+          : DEFAULT_VALUE,
+      );
+    } catch (cause) {
+      if (generation !== discoveryGeneration.current) return;
+      setCapabilities(EMPTY_CAPABILITIES);
+      setCapabilityError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (generation === discoveryGeneration.current) setIsLoadingCapabilities(false);
+    }
+  }, [cwd, preferences.claudeExecutable, preferences.codexExecutable, source]);
+
+  useEffect(() => {
+    void refreshCapabilities();
+    const interval = setInterval(() => void refreshCapabilities(), 60_000);
+    return () => {
+      clearInterval(interval);
+      discoveryGeneration.current += 1;
+    };
+  }, [refreshCapabilities]);
+
+  const effortOptions = useMemo(() => {
+    const selected = capabilities.models.find((option) => option.value === model);
+    return selected?.efforts.length
+      ? selected.efforts
+      : capabilities.efforts.length
+        ? capabilities.efforts
+        : [...new Set(capabilities.models.flatMap((option) => option.efforts))];
+  }, [capabilities, model]);
+
+  useEffect(() => {
+    if (effort !== DEFAULT_VALUE && !effortOptions.includes(effort)) setEffort(DEFAULT_VALUE);
+  }, [effort, effortOptions]);
+
+  async function submit(values: {
+    cwd: string[];
+    prompt: string;
+    attachments: string[];
+    name: string;
+  }) {
+    const selectedCwd = values.cwd?.[0] || cwd;
+    const prompt = values.prompt?.trim();
+    const nextErrors = {
+      cwd: selectedCwd ? undefined : "Choose a project directory.",
+      prompt: prompt ? undefined : "Write a task first.",
+    };
+    setErrors(nextErrors);
+    if (!selectedCwd || !prompt) return;
+    if (
+      permission !== DEFAULT_VALUE &&
+      /bypass|danger|full[-_ ]?access/i.test(permission) &&
+      !(await confirmAlert({
+        title: "Use unrestricted permissions?",
+        message: `The selected ${permission} mode can let the agent make broad system changes.`,
+        primaryAction: { title: "Start Task", style: Alert.ActionStyle.Destructive },
+      }))
+    ) {
+      return;
+    }
+
+    const toast = await showToast({ style: Toast.Style.Animated, title: "Starting agent task…" });
+    try {
+      let id: string;
+      if (source === "codex-app" || source === "codex-cli") {
+        const thread = await startCodexTask(
+          source,
+          {
+            cwd: selectedCwd,
+            prompt,
+            attachments: values.attachments ?? [],
+            model: model === DEFAULT_VALUE ? undefined : model,
+            effort: effort === DEFAULT_VALUE ? undefined : effort,
+            permission: permission === DEFAULT_VALUE ? undefined : permission,
+            name: values.name,
+          },
+          preferences,
+        );
+        id = thread.id;
+      } else {
+        const created = await runClaudeNewTask(
+          {
+            cwd: selectedCwd,
+            prompt,
+            attachments: values.attachments ?? [],
+            model: model === DEFAULT_VALUE ? undefined : model,
+            effort: effort === DEFAULT_VALUE ? undefined : effort,
+            permission: permission === DEFAULT_VALUE ? undefined : permission,
+            name: values.name,
+          },
+          preferences,
+        );
+        id = created.sessionId;
+        void created.run.done.catch(async (cause) => {
+          await showToast({
+            style: Toast.Style.Failure,
+            title: "Claude task failed",
+            message: cause instanceof Error ? cause.message : String(cause),
+          });
+        });
+      }
+      toast.style = Toast.Style.Success;
+      toast.title =
+        source === "codex-app"
+          ? "Codex App task started"
+          : source === "codex-cli"
+            ? "Codex CLI task started"
+            : "Claude task started";
+      await props.onCreated?.({ source, id, cwd: selectedCwd });
+      if (props.closeAfterCreate === "window") await closeMainWindow();
+      else pop();
+    } catch (cause) {
+      toast.style = Toast.Style.Failure;
+      toast.title = "Could not start task";
+      toast.message = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+
+  return (
+    <Form
+      navigationTitle="New Agent Task"
+      actions={
+        <ActionPanel>
+          <Action.SubmitForm title="Start Task" icon={Icon.Play} onSubmit={submit} />
+          <Action
+            title="Refresh Harness Options"
+            icon={Icon.ArrowClockwise}
+            shortcut={Keyboard.Shortcut.Common.Refresh}
+            onAction={refreshCapabilities}
+          />
+        </ActionPanel>
+      }
+    >
+      <Form.Dropdown
+        id="source"
+        title="Harness"
+        value={source}
+        onChange={(value) => {
+          setSource(value as NewTaskSource);
+          setModel(DEFAULT_VALUE);
+          setEffort(DEFAULT_VALUE);
+          setPermission(DEFAULT_VALUE);
+        }}
+      >
+        <Form.Dropdown.Item value="codex-app" title="Codex App" icon="codex.png" />
+        <Form.Dropdown.Item value="codex-cli" title="Codex CLI" icon="codex.png" />
+        <Form.Dropdown.Item value="claude" title="Claude Code" icon="claude.svg" />
+      </Form.Dropdown>
+      <Form.FilePicker
+        id="cwd"
+        title="Project"
+        allowMultipleSelection={false}
+        canChooseDirectories
+        canChooseFiles={false}
+        value={cwd ? [cwd] : []}
+        error={errors.cwd}
+        onChange={(value) => {
+          setCwd(value[0] ?? "");
+          setErrors((current) => ({ ...current, cwd: undefined }));
+        }}
+      />
+      <Form.TextArea
+        id="prompt"
+        title="Task"
+        placeholder="What should the agent do?"
+        defaultValue={props.defaults?.prompt}
+        autoFocus
+        error={errors.prompt}
+        onChange={() => setErrors((current) => ({ ...current, prompt: undefined }))}
+      />
+      <Form.FilePicker
+        id="attachments"
+        title="Context"
+        allowMultipleSelection
+        canChooseDirectories
+        canChooseFiles
+      />
+      <Form.TextField
+        id="name"
+        title="Name"
+        placeholder="Optional task name"
+        defaultValue={props.defaults?.name}
+      />
+      <Form.Separator />
+      <Form.Dropdown
+        id="model"
+        title="Model"
+        value={model}
+        onChange={(value) => {
+          setModel(value);
+          setEffort(DEFAULT_VALUE);
+        }}
+        isLoading={isLoadingCapabilities}
+      >
+        <Form.Dropdown.Item value={DEFAULT_VALUE} title="Harness Default" />
+        {capabilities.models.map((option) => (
+          <Form.Dropdown.Item
+            key={option.value}
+            value={option.value}
+            title={option.title}
+            icon={Icon.Stars}
+          />
+        ))}
+      </Form.Dropdown>
+      <Form.Dropdown id="effort" title="Effort" value={effort} onChange={setEffort}>
+        <Form.Dropdown.Item value={DEFAULT_VALUE} title="Model Default" />
+        {effortOptions.map((value) => (
+          <Form.Dropdown.Item key={value} value={value} title={value} />
+        ))}
+      </Form.Dropdown>
+      <Form.Dropdown
+        id="permission"
+        title="Permissions"
+        value={permission}
+        onChange={setPermission}
+        isLoading={isLoadingCapabilities}
+      >
+        <Form.Dropdown.Item
+          value={DEFAULT_VALUE}
+          title={source === "claude" ? "Raygent Default (Accept Edits)" : "Harness Default"}
+        />
+        {capabilities.permissions.map((option) => (
+          <Form.Dropdown.Item key={option.value} value={option.value} title={option.title} />
+        ))}
+      </Form.Dropdown>
+      <Form.Description
+        title="Discovery"
+        text={
+          capabilityError
+            ? `Could not load harness options: ${capabilityError}`
+            : `Loaded live from ${source === "codex-app" ? "the bundled Codex App" : source === "codex-cli" ? "the configured Codex CLI" : "the installed Claude Code CLI"}. Refresh with Command-R.`
+        }
+      />
+      <Form.Description text="Codex receives native local-image and file mentions. Claude receives local paths as task context." />
+    </Form>
+  );
+}

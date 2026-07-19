@@ -36,8 +36,14 @@ type PendingRequest = {
   timeout: NodeJS.Timeout;
 };
 
+type LightweightThread = {
+  ownerClientId: string;
+  revision: number;
+  state: DesktopConversationState;
+};
+
 const MAX_FRAME_SIZE = 256 * 1024 * 1024;
-const SOCKET_PATH = join(homedir(), ".codex", "ipc", "ipc.sock");
+export const DESKTOP_SOCKET_PATH = join(homedir(), ".codex", "ipc", "ipc.sock");
 
 const METHOD_VERSIONS: Record<string, number> = {
   "thread-stream-state-changed": 11,
@@ -90,18 +96,41 @@ export function applyDesktopPatches(
   return state;
 }
 
+export function isDesktopThreadFollowed(
+  followedThreads: ReadonlyMap<string, number>,
+  threadId: string,
+): boolean {
+  return (followedThreads.get(threadId) ?? 0) > 0;
+}
+
+export function shouldRetainDesktopFollow(status?: ThreadStatus): boolean {
+  return status?.type === "active";
+}
+
+export function effectiveDesktopListStatus(
+  threadStatus: ThreadStatus,
+  liveStatus?: ThreadStatus,
+  lastKnownDesktopStatus?: ThreadStatus,
+): ThreadStatus {
+  if (liveStatus) return liveStatus;
+  if (threadStatus.type !== "notLoaded") return threadStatus;
+  return lastKnownDesktopStatus ?? threadStatus;
+}
+
 export class DesktopIpcClient extends EventEmitter {
   private socket: net.Socket | null = null;
   private buffer = Buffer.alloc(0);
   private clientId = "initializing-client";
   private readonly pending = new Map<string, PendingRequest>();
   private readonly liveThreads = new Map<string, LiveThread>();
-  private readonly followedThreads = new Set<string>();
+  private readonly followedThreads = new Map<string, number>();
+  private readonly statusThreads = new Map<string, LightweightThread>();
+  private readonly statusFollowedThreads = new Map<string, number>();
   private disposed = false;
 
   static async connect(): Promise<DesktopIpcClient> {
     if (process.platform !== "darwin") throw new Error("Codex desktop IPC requires macOS");
-    const file = statSync(SOCKET_PATH);
+    const file = statSync(DESKTOP_SOCKET_PATH);
     if (!file.isSocket() || (process.getuid && file.uid !== process.getuid())) {
       throw new Error("Codex desktop IPC socket failed its ownership check");
     }
@@ -115,23 +144,55 @@ export class DesktopIpcClient extends EventEmitter {
   }
 
   getStatus(threadId: string): ThreadStatus | undefined {
-    return this.liveThreads.get(threadId)?.state.threadRuntimeStatus;
+    return (
+      this.liveThreads.get(threadId)?.state.threadRuntimeStatus ??
+      this.statusThreads.get(threadId)?.state.threadRuntimeStatus
+    );
   }
 
-  follow(threadId: string): void {
-    if (this.followedThreads.has(threadId)) return;
-    this.followedThreads.add(threadId);
-    this.broadcast("thread-stream-following-changed", {
-      conversationId: threadId,
-      hostId: "local",
-      following: true,
-    });
+  follow(threadId: string): () => void {
+    const count = this.followedThreads.get(threadId) ?? 0;
+    this.followedThreads.set(threadId, count + 1);
+    if (count === 0) this.setFollowing(threadId, true);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.followedThreads.get(threadId) ?? 1) - 1;
+      if (next > 0) this.followedThreads.set(threadId, next);
+      else {
+        this.followedThreads.delete(threadId);
+        this.liveThreads.delete(threadId);
+        this.emit("liveThreadRemoved", threadId);
+        if (!isDesktopThreadFollowed(this.statusFollowedThreads, threadId))
+          this.setFollowing(threadId, false);
+      }
+    };
   }
 
-  async sendMessage(threadId: string, text: string): Promise<void> {
+  followStatus(threadId: string): () => void {
+    const count = this.statusFollowedThreads.get(threadId) ?? 0;
+    this.statusFollowedThreads.set(threadId, count + 1);
+    if (count === 0) this.setFollowing(threadId, true);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.statusFollowedThreads.get(threadId) ?? 1) - 1;
+      if (next > 0) this.statusFollowedThreads.set(threadId, next);
+      else {
+        this.statusFollowedThreads.delete(threadId);
+        this.statusThreads.delete(threadId);
+        this.emit("threadStatusRemoved", threadId);
+        if (!isDesktopThreadFollowed(this.followedThreads, threadId))
+          this.setFollowing(threadId, false);
+      }
+    };
+  }
+
+  async sendMessage(threadId: string, input: UserInput[]): Promise<void> {
     const live = this.liveThreads.get(threadId);
     if (!live) throw new Error("This thread is not owned by the running Codex app");
-    const input: UserInput[] = [{ type: "text", text, text_elements: [] }];
     const active = live.state.threadRuntimeStatus?.type === "active";
     if (active) {
       await this.followerRequest(
@@ -215,13 +276,11 @@ export class DesktopIpcClient extends EventEmitter {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const threadId of this.followedThreads) {
-      this.broadcast("thread-stream-following-changed", {
-        conversationId: threadId,
-        hostId: "local",
-        following: false,
-      });
-    }
+    const followed = new Set([
+      ...this.followedThreads.keys(),
+      ...this.statusFollowedThreads.keys(),
+    ]);
+    for (const threadId of followed) this.setFollowing(threadId, false);
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timeout);
       pending.reject(new Error("Codex desktop IPC closed"));
@@ -234,7 +293,7 @@ export class DesktopIpcClient extends EventEmitter {
 
   private async open(): Promise<void> {
     await new Promise<void>((resolve, reject) => {
-      const socket = net.createConnection(SOCKET_PATH);
+      const socket = net.createConnection(DESKTOP_SOCKET_PATH);
       this.socket = socket;
       socket.on("data", (chunk) => this.onData(chunk));
       socket.once("error", reject);
@@ -299,6 +358,14 @@ export class DesktopIpcClient extends EventEmitter {
     });
   }
 
+  private setFollowing(threadId: string, following: boolean): void {
+    this.broadcast("thread-stream-following-changed", {
+      conversationId: threadId,
+      hostId: "local",
+      following,
+    });
+  }
+
   private write(message: IpcMessage): void {
     this.socket?.write(encodeFrame(message));
   }
@@ -314,6 +381,7 @@ export class DesktopIpcClient extends EventEmitter {
       if (this.buffer.length < size + 4) return;
       const payload = this.buffer.subarray(4, size + 4).toString("utf8");
       this.buffer = this.buffer.subarray(size + 4);
+      if (this.buffer.length === 0) this.buffer = Buffer.alloc(0);
       try {
         this.route(JSON.parse(payload) as IpcMessage);
       } catch (error) {
@@ -351,29 +419,65 @@ export class DesktopIpcClient extends EventEmitter {
       | { type: "patches"; baseRevision: number; revision: number; patches: DesktopPatch[] }
       | undefined;
     if (typeof threadId !== "string" || !change || !message.sourceClientId) return;
+    const followsThread = isDesktopThreadFollowed(this.followedThreads, threadId);
+    const followsStatus = isDesktopThreadFollowed(this.statusFollowedThreads, threadId);
+    if (!followsThread && !followsStatus) return;
 
     if (change.type === "snapshot") {
-      const live: LiveThread = {
-        threadId,
-        ownerClientId: message.sourceClientId,
-        revision: change.revision,
-        state: change.conversationState,
-      };
-      this.liveThreads.set(threadId, live);
-      this.emit("liveThread", live);
+      if (followsThread) {
+        const live: LiveThread = {
+          threadId,
+          ownerClientId: message.sourceClientId,
+          revision: change.revision,
+          state: change.conversationState,
+        };
+        this.liveThreads.set(threadId, live);
+        this.emit("liveThread", live);
+      }
+      if (followsStatus) {
+        const statusThread: LightweightThread = {
+          ownerClientId: message.sourceClientId,
+          revision: change.revision,
+          state: {
+            id: change.conversationState.id,
+            threadRuntimeStatus: change.conversationState.threadRuntimeStatus,
+          },
+        };
+        this.statusThreads.set(threadId, statusThread);
+        if (statusThread.state.threadRuntimeStatus)
+          this.emit("threadStatus", threadId, statusThread.state.threadRuntimeStatus);
+      }
       return;
     }
 
-    const live = this.liveThreads.get(threadId);
-    if (
-      !live ||
-      live.ownerClientId !== message.sourceClientId ||
-      live.revision !== change.baseRevision
-    )
-      return;
-    applyDesktopPatches(live.state, change.patches);
-    live.revision = change.revision;
-    this.emit("liveThread", { ...live });
+    if (followsThread) {
+      const live = this.liveThreads.get(threadId);
+      if (
+        live &&
+        live.ownerClientId === message.sourceClientId &&
+        live.revision === change.baseRevision
+      ) {
+        applyDesktopPatches(live.state, change.patches);
+        live.revision = change.revision;
+        this.emit("liveThread", { ...live });
+      }
+    }
+    if (followsStatus) {
+      const statusThread = this.statusThreads.get(threadId);
+      if (
+        statusThread &&
+        statusThread.ownerClientId === message.sourceClientId &&
+        statusThread.revision === change.baseRevision
+      ) {
+        const statusPatches = change.patches.filter(
+          (patch) => patch.path[0] === "threadRuntimeStatus",
+        );
+        applyDesktopPatches(statusThread.state, statusPatches);
+        statusThread.revision = change.revision;
+        if (statusPatches.length && statusThread.state.threadRuntimeStatus)
+          this.emit("threadStatus", threadId, statusThread.state.threadRuntimeStatus);
+      }
+    }
   }
 }
 
@@ -381,7 +485,10 @@ let sharedDesktopClient: Promise<DesktopIpcClient | null> | null = null;
 
 export function getDesktopIpc(): Promise<DesktopIpcClient | null> {
   if (!sharedDesktopClient) {
-    sharedDesktopClient = DesktopIpcClient.connect().catch(() => null);
+    sharedDesktopClient = DesktopIpcClient.connect().catch(() => {
+      sharedDesktopClient = null;
+      return null;
+    });
   }
   return sharedDesktopClient;
 }

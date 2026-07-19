@@ -40,3 +40,13 @@ test("keeps attention states out of the Working filter", () => {
     true,
   );
 });
+
+test("filters project views by full working directory", () => {
+  const entry = {
+    source: "codex-cli" as const,
+    status: { type: "idle" as const },
+    cwd: "/tmp/project",
+  };
+  assert.equal(matchesThreadFilter(entry, "project:/tmp/project"), true);
+  assert.equal(matchesThreadFilter(entry, "project:/tmp/other"), false);
+});

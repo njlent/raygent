@@ -1,23 +1,79 @@
 import {
   Action,
   ActionPanel,
+  Clipboard,
   Color,
   Detail,
   Icon,
   Keyboard,
   List,
   Toast,
+  showHUD,
   showToast,
 } from "@raycast/api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Preferences } from "../codex/types";
 import { PromptForm } from "../prompt-form";
-import { claudeFileStats, loadClaudeThread, renderClaudeActivity } from "./history";
+import {
+  claudeFileStats,
+  loadClaudeThread,
+  renderClaudeActivity,
+  subscribeClaudeHistory,
+} from "./history";
 import { getClaudeRun, resumeClaudeInTerminal, runClaudeTurn, type ClaudeRun } from "./runner";
 import type { ClaudeThread } from "./types";
 import { messagePreview } from "../codex/conversation";
 import { presentStatus } from "../codex/presentation";
+import { NewTaskForm } from "../new-task-form";
+import { exportThreadMarkdown, handoffPrompt } from "../agents/export";
+import {
+  loadRepositoryContext,
+  renderRepositoryMarkdown,
+  type RepositoryContext,
+} from "../agents/repository";
+
+function ClaudeActivityInspector(props: { thread: ClaudeThread }) {
+  const markdown = useMemo(() => renderClaudeActivity(props.thread), [props.thread]);
+  return (
+    <Detail
+      navigationTitle="Activity Inspector"
+      markdown={markdown}
+      actions={
+        <ActionPanel>
+          <Action.CopyToClipboard title="Copy Activity Report" content={markdown} />
+        </ActionPanel>
+      }
+    />
+  );
+}
+
+function ClaudeHandoffTarget(props: {
+  thread: ClaudeThread;
+  repository: RepositoryContext | null | undefined;
+}) {
+  const prompt = useMemo(
+    () =>
+      handoffPrompt({
+        title: props.thread.title,
+        source: "Claude Code",
+        cwd: props.thread.cwd,
+        messages: props.thread.messages,
+        repository: props.repository,
+      }),
+    [props.repository, props.thread],
+  );
+  return (
+    <NewTaskForm
+      defaults={{
+        source: "codex-app",
+        cwd: props.thread.cwd,
+        prompt,
+        name: `${props.thread.title} handoff`,
+      }}
+    />
+  );
+}
 
 export function ClaudeThreadDetail(props: {
   initialThread: ClaudeThread;
@@ -27,7 +83,10 @@ export function ClaudeThreadDetail(props: {
   const [draft, setDraft] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string>();
+  const [streamText, setStreamText] = useState("");
+  const [repository, setRepository] = useState<RepositoryContext | null>();
   const runRef = useRef<ClaudeRun | undefined>(getClaudeRun(props.initialThread.id));
+  const streamReleaseRef = useRef<(() => void) | undefined>(undefined);
 
   const refresh = useCallback(async () => {
     try {
@@ -48,24 +107,76 @@ export function ClaudeThreadDetail(props: {
     return () => clearInterval(timer);
   }, [refresh, thread.id]);
 
+  useEffect(() => subscribeClaudeHistory(() => void refresh()), [refresh]);
+
+  useEffect(() => {
+    let active = true;
+    void loadRepositoryContext(thread.cwd).then((value) => active && setRepository(value));
+    return () => {
+      active = false;
+    };
+  }, [thread.cwd, thread.updatedAt]);
+
+  useEffect(() => {
+    const run = getClaudeRun(thread.id);
+    if (!run) return;
+    runRef.current = run;
+    streamReleaseRef.current = run.subscribe(setStreamText);
+    return () => streamReleaseRef.current?.();
+  }, [thread.id]);
+
   const status = presentStatus(thread.status);
   const working = thread.status.type === "active";
-  const hiddenMarkdown = useMemo(() => renderClaudeActivity(thread), [thread]);
+  const latestAssistant = thread.messages.find((message) => message.role === "assistant");
 
-  async function sendMessage(text: string) {
+  function exportOptions() {
+    return {
+      title: thread.title,
+      source: "Claude Code",
+      cwd: thread.cwd,
+      messages: thread.messages,
+      repository,
+    };
+  }
+
+  async function copyThreadMarkdown() {
+    await Clipboard.copy(exportThreadMarkdown(exportOptions()));
+    await showHUD("Copied thread Markdown");
+  }
+
+  async function copyHandoffPrompt() {
+    await Clipboard.copy(handoffPrompt(exportOptions()));
+    await showHUD("Copied handoff prompt");
+  }
+
+  async function sendMessage(text: string, attachments: string[] = []) {
     if (working && !runRef.current) {
       throw new Error("This Claude Code session is active outside raygent. Resume it in Terminal.");
     }
     if (runRef.current) throw new Error("Claude Code is already working on this session.");
-    const run = await runClaudeTurn(thread, text, props.preferences);
+    const context = attachments.length
+      ? `\n\nLocal context files:\n${attachments.map((path) => `- ${path}`).join("\n")}`
+      : "";
+    const run = await runClaudeTurn(thread, `${text}${context}`, props.preferences);
     runRef.current = run;
+    streamReleaseRef.current?.();
+    streamReleaseRef.current = run.subscribe(setStreamText);
     setThread((current) => ({ ...current, status: { type: "active", activeFlags: [] } }));
-    try {
-      await run.done;
-    } finally {
-      runRef.current = undefined;
-      await refresh();
-    }
+    void run.done
+      .catch(async (cause) => {
+        await showToast({
+          style: Toast.Style.Failure,
+          title: "Claude Code failed",
+          message: cause instanceof Error ? cause.message : String(cause),
+        });
+      })
+      .finally(async () => {
+        runRef.current = undefined;
+        streamReleaseRef.current?.();
+        streamReleaseRef.current = undefined;
+        await refresh();
+        setStreamText("");
+      });
   }
 
   async function sendDraft() {
@@ -79,7 +190,7 @@ export function ClaudeThreadDetail(props: {
     try {
       await sendMessage(text);
       toast.style = Toast.Style.Success;
-      toast.title = "Claude finished";
+      toast.title = "Claude started";
     } catch (cause) {
       setDraft(text);
       toast.style = Toast.Style.Failure;
@@ -112,6 +223,7 @@ export function ClaudeThreadDetail(props: {
               icon={Icon.Message}
               target={
                 <PromptForm
+                  agentName="Claude Code"
                   title="Message Claude Code"
                   placeholder="Ask Claude to continue…"
                   onSubmit={sendMessage}
@@ -131,9 +243,9 @@ export function ClaudeThreadDetail(props: {
         <ActionPanel.Section title="Session">
           {thread.activities.length ? (
             <Action.Push
-              title={`View Hidden Activity (${thread.activities.length})`}
+              title={`Inspect Activity (${thread.activities.length})`}
               icon={Icon.Eye}
-              target={<Detail navigationTitle="Hidden Activity" markdown={hiddenMarkdown} />}
+              target={<ClaudeActivityInspector thread={thread} />}
             />
           ) : null}
           <Action
@@ -148,12 +260,47 @@ export function ClaudeThreadDetail(props: {
             shortcut={Keyboard.Shortcut.Common.Refresh}
             onAction={refresh}
           />
+          {repository ? (
+            <Action.Push
+              title="View Repository Context"
+              icon={Icon.CodeBlock}
+              target={
+                <Detail
+                  navigationTitle="Repository Context"
+                  markdown={renderRepositoryMarkdown(repository)}
+                />
+              }
+            />
+          ) : null}
+          {repository?.remoteUrl ? (
+            <Action.OpenInBrowser title="Open Repository Remote" url={repository.remoteUrl} />
+          ) : null}
+          <Action.ShowInFinder title="Show Project in Finder" path={thread.cwd} />
           <Action.CopyToClipboard title="Copy Session ID" content={thread.id} />
           <Action.CopyToClipboard
             title="Copy Working Directory"
             content={thread.cwd}
             icon={Icon.Folder}
           />
+        </ActionPanel.Section>
+        <ActionPanel.Section title="Export and Handoff">
+          <Action.Push
+            title="Hand off to Codex"
+            icon="codex.png"
+            target={<ClaudeHandoffTarget thread={thread} repository={repository} />}
+          />
+          {latestAssistant ? (
+            <Action.CopyToClipboard
+              title="Copy Latest Claude Response"
+              content={latestAssistant.text}
+            />
+          ) : null}
+          <Action
+            title="Copy Thread as Markdown"
+            icon={Icon.Clipboard}
+            onAction={copyThreadMarkdown}
+          />
+          <Action title="Copy Handoff Prompt" icon={Icon.Clipboard} onAction={copyHandoffPrompt} />
         </ActionPanel.Section>
       </ActionPanel>
     );
@@ -193,6 +340,13 @@ export function ClaudeThreadDetail(props: {
         ) : null}
         <List.Item.Detail.Metadata.Separator />
         <List.Item.Detail.Metadata.Label title="Project" text={thread.cwd} icon={Icon.Folder} />
+        {repository ? (
+          <List.Item.Detail.Metadata.Label
+            title="Git"
+            text={`${repository.branch} · ${repository.dirty ? "changed" : "clean"}`}
+            icon={Icon.Code}
+          />
+        ) : null}
         {thread.model ? (
           <List.Item.Detail.Metadata.Label title="Model" text={thread.model} icon={Icon.Stars} />
         ) : null}
@@ -231,8 +385,22 @@ export function ClaudeThreadDetail(props: {
       }
       actions={actions()}
     >
-      {thread.messages.length ? (
-        thread.messages.map((message) => (
+      {thread.messages.length || streamText ? (
+        [
+          ...(streamText
+            ? [
+                {
+                  id: `${thread.id}:stream`,
+                  turnId: `${thread.id}:stream`,
+                  role: "assistant" as const,
+                  label: "Claude · live",
+                  text: streamText,
+                  timestamp: null,
+                },
+              ]
+            : []),
+          ...thread.messages,
+        ].map((message) => (
           <List.Item
             key={message.id}
             id={message.id}

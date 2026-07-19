@@ -132,4 +132,37 @@ export type Preferences = {
   claudeExecutable?: string;
   threadLimit: string;
   includeSubagents?: boolean;
+  attentionCenter?: boolean;
+  attentionNotifications?: boolean;
+  attentionRecentCount?: string;
+  groupByProject?: boolean;
+};
+
+export type NewTaskOptions = {
+  source: NewTaskSource;
+  cwd: string;
+  prompt: string;
+  attachments: string[];
+  model?: string;
+  effort?: string;
+  permission?: string;
+  name?: string;
+};
+
+export type NewTaskSource = "codex-app" | "codex-cli" | "claude";
+
+export type HarnessModelOption = {
+  value: string;
+  title: string;
+  description?: string;
+  efforts: string[];
+  defaultEffort?: string;
+};
+
+export type HarnessOption = { value: string; title: string; description?: string };
+
+export type HarnessCapabilities = {
+  models: HarnessModelOption[];
+  permissions: HarnessOption[];
+  efforts: string[];
 };

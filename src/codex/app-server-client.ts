@@ -22,7 +22,22 @@ type PendingRequest = {
   timeout: NodeJS.Timeout;
 };
 
-const BUNDLED_CODEX = "/Applications/ChatGPT.app/Contents/Resources/codex";
+export type CodexModelInfo = {
+  model: string;
+  displayName: string;
+  description: string;
+  supportedReasoningEfforts: Array<{ reasoningEffort: string; description: string }>;
+  defaultReasoningEffort: string;
+  isDefault: boolean;
+};
+
+type CodexPermissionProfileInfo = {
+  id: string;
+  description: string | null;
+  allowed: boolean;
+};
+
+export const BUNDLED_CODEX = "/Applications/ChatGPT.app/Contents/Resources/codex";
 const CODEX_CANDIDATES = [
   BUNDLED_CODEX,
   "/opt/homebrew/bin/codex",
@@ -45,8 +60,16 @@ function expandHome(path: string): string {
   return path;
 }
 
-export async function findCodexExecutable(preferred?: string): Promise<string> {
-  const candidates = [preferred?.trim(), ...CODEX_CANDIDATES]
+export async function findCodexExecutable(
+  preferred?: string,
+  includeBundled = true,
+): Promise<string> {
+  const candidates = [
+    preferred?.trim(),
+    ...(includeBundled
+      ? CODEX_CANDIDATES
+      : CODEX_CANDIDATES.filter((path) => path !== BUNDLED_CODEX)),
+  ]
     .filter((candidate): candidate is string => Boolean(candidate))
     .map(expandHome);
 
@@ -99,7 +122,13 @@ export class AppServerClient extends EventEmitter {
     preferences: Pick<Preferences, "codexExecutable">,
   ): Promise<AppServerClient> {
     const executable = await findCodexExecutable(preferences.codexExecutable);
-    const child = spawn(executable, ["app-server", "--stdio"], {
+    return AppServerClient.connectExecutable(executable);
+  }
+
+  static async connectExecutable(executable: string): Promise<AppServerClient> {
+    const resolvedExecutable = expandHome(executable);
+    await access(resolvedExecutable, constants.X_OK);
+    const child = spawn(resolvedExecutable, ["app-server", "--stdio"], {
       stdio: ["pipe", "pipe", "pipe"],
       env: process.env,
     });
@@ -179,9 +208,85 @@ export class AppServerClient extends EventEmitter {
   async sendMessage(threadId: string, text: string): Promise<void> {
     await this.request("thread/resume", { threadId, excludeTurns: true }, 30_000);
     const input: UserInput[] = [{ type: "text", text, text_elements: [] }];
+    await this.startTurn(threadId, input);
+  }
+
+  async sendInput(threadId: string, input: UserInput[]): Promise<void> {
+    await this.request("thread/resume", { threadId, excludeTurns: true }, 30_000);
+    await this.startTurn(threadId, input);
+  }
+
+  async startThread(params: {
+    cwd: string;
+    input: UserInput[];
+    model?: string;
+    effort?: string;
+    permissions?: string;
+    name?: string;
+    source?: "appServer" | "cli";
+  }): Promise<CodexThread> {
+    const response = await this.request<{ thread: CodexThread }>(
+      "thread/start",
+      {
+        cwd: params.cwd,
+        model: params.model?.trim() || undefined,
+        permissions: params.permissions?.trim() || undefined,
+        threadSource: params.source ?? "appServer",
+      },
+      30_000,
+    );
+    await this.startTurn(response.thread.id, params.input, params.effort);
+    if (params.name?.trim()) {
+      try {
+        await this.setThreadName(response.thread.id, params.name.trim());
+        response.thread.name = params.name.trim();
+      } catch {
+        // The running task matters more than its optional display name.
+      }
+    }
+    return response.thread;
+  }
+
+  async setThreadName(threadId: string, name: string): Promise<void> {
+    await this.request("thread/name/set", { threadId, name });
+  }
+
+  async listModels(): Promise<CodexModelInfo[]> {
+    const models: CodexModelInfo[] = [];
+    let cursor: string | null = null;
+    do {
+      const response: {
+        data: CodexModelInfo[];
+        nextCursor: string | null;
+      } = await this.request("model/list", { cursor, limit: 100, includeHidden: false });
+      models.push(...response.data);
+      cursor = response.nextCursor;
+    } while (cursor);
+    return models;
+  }
+
+  async listPermissionProfiles(cwd?: string): Promise<CodexPermissionProfileInfo[]> {
+    const profiles: CodexPermissionProfileInfo[] = [];
+    let cursor: string | null = null;
+    do {
+      const response: {
+        data: CodexPermissionProfileInfo[];
+        nextCursor: string | null;
+      } = await this.request("permissionProfile/list", {
+        cursor,
+        limit: 100,
+        cwd: cwd || undefined,
+      });
+      profiles.push(...response.data);
+      cursor = response.nextCursor;
+    } while (cursor);
+    return profiles;
+  }
+
+  private async startTurn(threadId: string, input: UserInput[], effort?: string): Promise<void> {
     await this.request(
       "turn/start",
-      { threadId, input, clientUserMessageId: randomUUID() },
+      { threadId, input, effort: effort?.trim() || undefined, clientUserMessageId: randomUUID() },
       30_000,
     );
   }

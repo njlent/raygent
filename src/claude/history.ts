@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { Dirent } from "node:fs";
+import { watch, type Dirent, type FSWatcher } from "node:fs";
 import { open as openFile, readFile, readdir, stat } from "node:fs/promises";
 
 import type { ClaudeFileChange, ClaudeHistoryRecord, ClaudeMessage, ClaudeThread } from "./types";
@@ -18,11 +18,19 @@ const MAX_HISTORY_RECORDS = 5_000;
 const MAX_MESSAGES = 200;
 const MAX_MESSAGE_CHARS = 20_000;
 const MAX_ACTIVITIES = 1_000;
+const MAX_ACTIVITY_DETAIL_CHARS = 20_000;
+const MAX_ACTIVITY_REPORT_ITEMS = 200;
+const MAX_ACTIVITY_REPORT_BODY_CHARS = 400_000;
+const MAX_ACTIVITY_REPORT_FILES = 100;
 const MAX_FILE_CHANGES = 1_000;
 
 type CacheEntry = { mtimeMs: number; size: number; thread: ClaudeThread };
 const cache = new Map<string, CacheEntry>();
 const raygentRunning = new Set<string>();
+const historySubscribers = new Set<() => void>();
+let indexedFiles: Set<string> | undefined;
+let historyWatcher: FSWatcher | undefined;
+let notifyTimer: NodeJS.Timeout | undefined;
 
 function timestamp(value?: string): number | null {
   if (!value) return null;
@@ -41,6 +49,12 @@ function contentText(content: string | Array<Record<string, unknown>> | undefine
     .join("\n\n")
     .trim()
     .slice(0, MAX_MESSAGE_CHARS);
+}
+
+function activityDetail(value: string): string {
+  return value.length <= MAX_ACTIVITY_DETAIL_CHARS
+    ? value
+    : `${value.slice(0, MAX_ACTIVITY_DETAIL_CHARS)}\n… [truncated]`;
 }
 
 function splitLines(value: unknown): string[] {
@@ -255,12 +269,22 @@ export function parseClaudeHistory(
     }
     for (const block of record.message.content) {
       if (block.type === "thinking") {
-        activities.push({ turnId: currentTurnId, label: "Reasoning" });
+        activities.push({
+          turnId: currentTurnId,
+          label: "Reasoning",
+          kind: "reasoning",
+          detail: typeof block.thinking === "string" ? activityDetail(block.thinking) : undefined,
+        });
         continue;
       }
       if (block.type !== "tool_use") continue;
       const name = typeof block.name === "string" ? block.name : "Tool call";
-      activities.push({ turnId: currentTurnId, label: name });
+      activities.push({
+        turnId: currentTurnId,
+        label: name,
+        kind: "tool",
+        detail: block.input ? activityDetail(JSON.stringify(block.input, null, 2)) : undefined,
+      });
       const change = fileChange(currentTurnId, name, block.input);
       if (change && typeof block.id === "string") pendingFileChanges.set(block.id, change);
     }
@@ -302,6 +326,55 @@ async function walk(directory: string): Promise<string[]> {
     }),
   );
   return nested.flat();
+}
+
+function notifyHistoryChanged(): void {
+  clearTimeout(notifyTimer);
+  notifyTimer = setTimeout(() => {
+    for (const subscriber of historySubscribers) subscriber();
+  }, 120);
+}
+
+function startHistoryWatcher(): void {
+  if (historyWatcher) return;
+  try {
+    historyWatcher = watch(
+      CLAUDE_PROJECTS,
+      { recursive: true, persistent: false },
+      (_event, filename) => {
+        if (!filename || !String(filename).endsWith(".jsonl")) return;
+        const filePath = join(CLAUDE_PROJECTS, String(filename));
+        cache.delete(filePath);
+        void stat(filePath)
+          .then((info) => {
+            if (info.isFile()) indexedFiles?.add(filePath);
+          })
+          .catch(() => indexedFiles?.delete(filePath))
+          .finally(notifyHistoryChanged);
+      },
+    );
+    historyWatcher.on("error", () => {
+      historyWatcher?.close();
+      historyWatcher = undefined;
+      indexedFiles = undefined;
+    });
+  } catch {
+    historyWatcher = undefined;
+  }
+}
+
+async function historyFiles(): Promise<string[]> {
+  if (!indexedFiles) {
+    indexedFiles = new Set(await walk(CLAUDE_PROJECTS));
+    startHistoryWatcher();
+  }
+  return [...indexedFiles];
+}
+
+export function subscribeClaudeHistory(subscriber: () => void): () => void {
+  historySubscribers.add(subscriber);
+  startHistoryWatcher();
+  return () => historySubscribers.delete(subscriber);
 }
 
 type ClaudeSession = {
@@ -399,7 +472,7 @@ async function parseFile(filePath: string, activeIds: Set<string>): Promise<Clau
 }
 
 export async function loadClaudeThreads(limit: number): Promise<ClaudeThread[]> {
-  const [files, activeIds] = await Promise.all([walk(CLAUDE_PROJECTS), liveClaudeSessionIds()]);
+  const [files, activeIds] = await Promise.all([historyFiles(), liveClaudeSessionIds()]);
   const candidates = (
     await Promise.all(
       files.map(async (filePath) => {
@@ -436,6 +509,10 @@ export function claudeConfigDir(): string | undefined {
   return process.env.CLAUDE_CONFIG_DIR ? CLAUDE_ROOT : undefined;
 }
 
+export function claudeProjectsDir(): string {
+  return CLAUDE_PROJECTS;
+}
+
 export function setRaygentClaudeRunning(sessionId: string, running: boolean): void {
   if (running) raygentRunning.add(sessionId);
   else raygentRunning.delete(sessionId);
@@ -457,10 +534,40 @@ export function claudeFileStats(thread: ClaudeThread, turnId: string) {
 }
 
 export function renderClaudeActivity(thread: ClaudeThread): string {
-  const blocks = thread.activities.map((activity) => `- ${activity.label}`);
+  const blocks: string[] = [];
+  let bodyLength = 0;
+  for (
+    let index = thread.activities.length - 1;
+    index >= 0 && blocks.length < MAX_ACTIVITY_REPORT_ITEMS;
+    index -= 1
+  ) {
+    const activity = thread.activities[index];
+    const detail = activity.detail
+      ? activity.kind === "tool"
+        ? `\`\`\`json\n${activityDetail(activity.detail)}\n\`\`\``
+        : activityDetail(activity.detail)
+      : null;
+    const block = [`### ${activity.label.slice(0, 200)}`, detail].filter(Boolean).join("\n\n");
+    const projected = bodyLength + (blocks.length ? 9 : 0) + block.length;
+    if (projected > MAX_ACTIVITY_REPORT_BODY_CHARS) break;
+    blocks.push(block);
+    bodyLength = projected;
+  }
+  const files = thread.fileChanges
+    .slice(-MAX_ACTIVITY_REPORT_FILES)
+    .map(
+      (change) =>
+        `- \`${change.path.slice(0, 500)}\` · ${change.lineCountsKnown ? `+${change.additions} −${change.deletions}` : "changed"}`,
+    );
+  const omitted = blocks.length < thread.activities.length;
   return [
-    "# Hidden activity",
-    "> Claude Code reasoning and tool calls stay out of the chat feed.",
-    blocks.length ? blocks.join("\n") : "_No hidden activity._",
-  ].join("\n\n");
+    "# Activity inspector",
+    omitted
+      ? `> Showing the latest ${blocks.length} of ${thread.activities.length} hidden events. Large details are truncated for memory safety.`
+      : "> Claude Code reasoning, tool inputs, and recorded file changes.",
+    files.length ? `## Files\n\n${files.join("\n")}` : null,
+    blocks.length ? blocks.join("\n\n---\n\n") : "_No hidden activity._",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }

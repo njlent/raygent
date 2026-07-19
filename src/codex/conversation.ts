@@ -23,6 +23,11 @@ export type FileChangeStats = {
   deletions: number;
 };
 
+const MAX_ACTIVITY_ITEMS = 200;
+const MAX_ACTIVITY_FIELD_CHARS = 12_000;
+const MAX_ACTIVITY_ITEM_CHARS = 24_000;
+const MAX_ACTIVITY_REPORT_BODY_CHARS = 480_000;
+
 export function desktopTurns(state: DesktopConversationState): Turn[] {
   const entities = Object.values(state.turnHistory?.history?.entitiesByKey ?? {});
   return entities
@@ -172,9 +177,17 @@ export function fileChangeStats(
   return { files: paths.size, additions, deletions };
 }
 
+function truncateText(value: string, limit: number): string {
+  return value.length <= limit ? value : `${value.slice(0, limit)}\n… [truncated]`;
+}
+
+function truncateInline(value: string, limit: number): string {
+  return value.length <= limit ? value : `${value.slice(0, limit)}…`;
+}
+
 function activityLabel(item: ThreadItem): string | null {
   if (item.type === "commandExecution") {
-    return `⌘ ${item.command ?? "Command"} · ${item.status ?? "finished"}`;
+    return `⌘ ${truncateInline(item.command ?? "Command", 200)} · ${item.status ?? "finished"}`;
   }
   if (item.type === "fileChange") {
     const count = item.changes?.length ?? 0;
@@ -187,6 +200,60 @@ function activityLabel(item: ThreadItem): string | null {
   return null;
 }
 
+function fenced(language: string, value: unknown): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text ? `\`\`\`${language}\n${truncateText(text, MAX_ACTIVITY_FIELD_CHARS)}\n\`\`\`` : "";
+}
+
+function activityMarkdown(item: ThreadItem): string | null {
+  const label = activityLabel(item);
+  if (!label) return null;
+  const blocks = [`#### ${label}`];
+  let length = blocks[0].length;
+  let accepting = true;
+  const append = (block: string) => {
+    if (!block || !accepting) return accepting;
+    const nextLength = length + 2 + block.length;
+    if (nextLength > MAX_ACTIVITY_ITEM_CHARS) {
+      const notice = "_Additional details omitted._";
+      if (length + 2 + notice.length <= MAX_ACTIVITY_ITEM_CHARS) {
+        blocks.push(notice);
+        length += 2 + notice.length;
+      }
+      accepting = false;
+      return false;
+    }
+    blocks.push(block);
+    length = nextLength;
+    return true;
+  };
+  if (item.type === "commandExecution") {
+    if (item.cwd) append(`Working directory: \`${truncateText(item.cwd, 1_000)}\``);
+    if (item.command) append(fenced("sh", item.command));
+    if (item.aggregatedOutput) append(fenced("text", item.aggregatedOutput));
+    if (item.exitCode !== undefined && item.exitCode !== null)
+      append(`Exit code: \`${item.exitCode}\``);
+  } else if (item.type === "fileChange") {
+    for (const change of item.changes ?? []) {
+      if (
+        !append(
+          `**${change.kind?.type ?? "update"}** \`${truncateText(change.path ?? "unknown file", 1_000)}\``,
+        )
+      )
+        break;
+      if (change.diff && !append(fenced("diff", change.diff))) break;
+    }
+  } else if (item.type === "mcpToolCall" || item.type === "dynamicToolCall") {
+    if (item.summary) append(fenced("text", JSON.stringify(item.summary, null, 2)));
+  } else if (item.type === "reasoning") {
+    const details = item.summary ?? [];
+    for (const detail of details) {
+      if (!append(truncateText(detail, MAX_ACTIVITY_FIELD_CHARS))) break;
+    }
+  }
+  return blocks.filter(Boolean).join("\n\n");
+}
+
 export function hiddenActivityCount(thread: CodexThread, live?: LiveThread): number {
   return conversationTurns(thread, live).reduce(
     (count, turn) => count + turn.items.filter((item) => activityLabel(item) !== null).length,
@@ -196,14 +263,45 @@ export function hiddenActivityCount(thread: CodexThread, live?: LiveThread): num
 
 export function renderHiddenActivityMarkdown(thread: CodexThread, live?: LiveThread): string {
   const turns = conversationTurns(thread, live);
-  const sections = turns.flatMap((turn) => {
-    const labels = turn.items.map(activityLabel).filter((label): label is string => Boolean(label));
-    if (!labels.length) return [];
-    return [`### Turn activity\n\n${labels.map((label) => `- ${label}`).join("\n")}`];
-  });
+  const total = hiddenActivityCount(thread, live);
+  const sections: string[] = [];
+  let bodyLength = 0;
+  let shown = 0;
+
+  for (let turnIndex = turns.length - 1; turnIndex >= 0; turnIndex -= 1) {
+    const turn = turns[turnIndex];
+    const activities: string[] = [];
+    const time = turn.startedAt ? new Date(turn.startedAt * 1_000).toLocaleString() : turn.id;
+    const heading = `### Turn · ${time}`;
+    let sectionLength = heading.length;
+
+    for (let itemIndex = turn.items.length - 1; itemIndex >= 0; itemIndex -= 1) {
+      if (shown >= MAX_ACTIVITY_ITEMS) break;
+      const activity = activityMarkdown(turn.items[itemIndex]);
+      if (!activity) continue;
+      const projected =
+        bodyLength + (sections.length ? 9 : 0) + sectionLength + 2 + activity.length;
+      if (projected > MAX_ACTIVITY_REPORT_BODY_CHARS) break;
+      activities.push(activity);
+      sectionLength += 2 + activity.length;
+      shown += 1;
+    }
+
+    if (activities.length) {
+      const section = `${heading}\n\n${activities.join("\n\n")}`;
+      sections.push(section);
+      bodyLength += (sections.length > 1 ? 9 : 0) + section.length;
+    }
+    if (shown >= MAX_ACTIVITY_ITEMS || bodyLength >= MAX_ACTIVITY_REPORT_BODY_CHARS) break;
+  }
+
+  const description =
+    shown < total
+      ? `> Showing the latest ${shown} of ${total} hidden events. Large details are truncated for memory safety.`
+      : "> Commands, output, file diffs, reasoning summaries, and tool calls.";
   return [
-    "# Hidden activity",
-    "> Commands, file operations, reasoning, and tool calls stay out of the chat feed.",
+    "# Activity inspector",
+    description,
     sections.length ? sections.join("\n\n---\n\n") : "_No hidden activity._",
   ].join("\n\n");
 }

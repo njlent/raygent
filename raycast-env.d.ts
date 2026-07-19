@@ -15,7 +15,15 @@ type ExtensionPreferences = {
   /** Thread Limit - Maximum number of recent threads loaded into Raycast. */
   "threadLimit": "25" | "50" | "100",
   /** Include Subagents - Show spawned subagent threads in the main list. */
-  "includeSubagents": boolean
+  "includeSubagents": boolean,
+  /** Attention Center - Prioritize tasks needing approval or input and show the menu-bar monitor. */
+  "attentionCenter": boolean,
+  /** Agent Notifications - Notify when tasks need attention, complete, or fail. */
+  "attentionNotifications": boolean,
+  /** Recent Active Threads - Number of previously active threads kept in the Attention Center menu. */
+  "attentionRecentCount": "0" | "3" | "5" | "10",
+  /** Project Grouping - Group the unified thread list by working directory instead of one timeline. */
+  "groupByProject": boolean
 }
 
 /** Preferences accessible in all the extension's commands */
@@ -30,6 +38,12 @@ declare namespace Preferences {
   export type CodexCli = ExtensionPreferences & {}
   /** Preferences accessible in the `claude-code` command */
   export type ClaudeCode = ExtensionPreferences & {}
+  /** Preferences accessible in the `new-task` command */
+  export type NewTask = ExtensionPreferences & {}
+  /** Preferences accessible in the `diagnostics` command */
+  export type Diagnostics = ExtensionPreferences & {}
+  /** Preferences accessible in the `attention-center` command */
+  export type AttentionCenter = ExtensionPreferences & {}
 }
 
 declare namespace Arguments {
@@ -41,4 +55,10 @@ declare namespace Arguments {
   export type CodexCli = {}
   /** Arguments passed to the `claude-code` command */
   export type ClaudeCode = {}
+  /** Arguments passed to the `new-task` command */
+  export type NewTask = {}
+  /** Arguments passed to the `diagnostics` command */
+  export type Diagnostics = {}
+  /** Arguments passed to the `attention-center` command */
+  export type AttentionCenter = {}
 }

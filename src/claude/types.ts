@@ -28,7 +28,12 @@ export type ClaudeThread = {
   status: ThreadStatus;
   model?: string;
   messages: ClaudeMessage[];
-  activities: Array<{ turnId: string; label: string }>;
+  activities: Array<{
+    turnId: string;
+    label: string;
+    kind?: "reasoning" | "tool";
+    detail?: string;
+  }>;
   fileChanges: ClaudeFileChange[];
 };
 

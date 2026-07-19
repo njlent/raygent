@@ -1,6 +1,7 @@
 import {
   Action,
   ActionPanel,
+  Clipboard,
   Color,
   Detail,
   Icon,
@@ -8,6 +9,7 @@ import {
   List,
   Toast,
   open,
+  showHUD,
   showToast,
 } from "@raycast/api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -31,6 +33,7 @@ import {
 } from "./codex/controller";
 import type { AgentSource } from "./agents/source";
 import {
+  type ChatMessage,
   conversationMessages,
   fileChangeStats,
   hiddenActivityCount,
@@ -47,6 +50,61 @@ import {
   threadTitle,
 } from "./codex/presentation";
 import { PromptForm, RequestInputForm } from "./prompt-form";
+import { NewTaskForm } from "./new-task-form";
+import { exportThreadMarkdown, handoffPrompt } from "./agents/export";
+import {
+  loadRepositoryContext,
+  renderRepositoryMarkdown,
+  type RepositoryContext,
+} from "./agents/repository";
+import { approvalDetails, type ApprovalDetails } from "./codex/approval";
+
+function CodexActivityInspector(props: { thread: CodexThread; live?: LiveThread }) {
+  const markdown = useMemo(
+    () => renderHiddenActivityMarkdown(props.thread, props.live),
+    [props.live, props.thread],
+  );
+  return (
+    <Detail
+      navigationTitle="Activity Inspector"
+      markdown={markdown}
+      actions={
+        <ActionPanel>
+          <Action.CopyToClipboard title="Copy Activity Report" content={markdown} />
+        </ActionPanel>
+      }
+    />
+  );
+}
+
+function CodexHandoffTarget(props: {
+  thread: CodexThread;
+  surface: Extract<AgentSource, "codex-app" | "codex-cli">;
+  messages: ChatMessage[];
+  repository: RepositoryContext | null | undefined;
+}) {
+  const prompt = useMemo(
+    () =>
+      handoffPrompt({
+        title: threadTitle(props.thread),
+        source: props.surface === "codex-app" ? "Codex App" : "Codex CLI",
+        cwd: props.thread.cwd,
+        messages: props.messages,
+        repository: props.repository,
+      }),
+    [props.messages, props.repository, props.surface, props.thread],
+  );
+  return (
+    <NewTaskForm
+      defaults={{
+        source: "claude",
+        cwd: props.thread.cwd,
+        prompt,
+        name: `${threadTitle(props.thread)} handoff`,
+      }}
+    />
+  );
+}
 
 export function ThreadDetail(props: {
   initialThread: CodexThread;
@@ -62,6 +120,7 @@ export function ThreadDetail(props: {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string>();
   const [draft, setDraft] = useState("");
+  const [repository, setRepository] = useState<RepositoryContext | null>();
   const refreshTimer = useRef<NodeJS.Timeout | undefined>(undefined);
   const clientsRef = useRef<ControllerClients | undefined>(undefined);
 
@@ -87,6 +146,7 @@ export function ThreadDetail(props: {
     let onLiveThread: ((next: LiveThread) => void) | undefined;
     let onNotification: ((message: AppServerMessage) => void) | undefined;
     let onServerRequest: ((message: AppServerMessage) => void) | undefined;
+    let releaseFollow: (() => void) | undefined;
 
     void connectController(props.preferences)
       .then(async (connected) => {
@@ -94,7 +154,7 @@ export function ThreadDetail(props: {
         controller = connected;
         clientsRef.current = connected;
         setClients(connected);
-        if (surface === "codex-app") connected.desktop?.follow(thread.id);
+        if (surface === "codex-app") releaseFollow = connected.desktop?.follow(thread.id);
         onLiveThread = (next: LiveThread) => {
           if (next.threadId === thread.id) setLive(next);
         };
@@ -132,6 +192,7 @@ export function ThreadDetail(props: {
       if (onLiveThread) controller?.desktop?.off("liveThread", onLiveThread);
       if (onNotification) controller?.appServer.off("notification", onNotification);
       if (onServerRequest) controller?.appServer.off("serverRequest", onServerRequest);
+      releaseFollow?.();
     };
   }, [props.preferences, refresh, surface, thread.id]);
 
@@ -141,19 +202,58 @@ export function ThreadDetail(props: {
     return () => clearInterval(timer);
   }, [clients, live, refresh, thread.status.type]);
 
+  useEffect(() => {
+    let active = true;
+    void loadRepositoryContext(thread.cwd).then((value) => active && setRepository(value));
+    return () => {
+      active = false;
+    };
+  }, [thread.cwd, thread.updatedAt]);
+
   const status = presentStatus(effectiveStatus(thread, live));
   const working = effectiveStatus(thread, live).type === "active";
   const desktopRequests = pendingDesktopRequests(live);
+  const visibleDesktopApprovals = desktopRequests.filter(
+    (request) =>
+      isApprovalRequest(request) || request.method === "item/permissions/requestApproval",
+  );
+  const visibleAppApprovals = appRequests.filter(
+    (request) =>
+      request.method === "item/commandExecution/requestApproval" ||
+      request.method === "item/fileChange/requestApproval" ||
+      request.method === "item/permissions/requestApproval",
+  );
+  const hasVisibleApproval = visibleDesktopApprovals.length + visibleAppApprovals.length > 0;
   const activeTurnId = latestActiveTurnId(thread, live);
   const messages = useMemo(() => conversationMessages(thread, live), [thread, live]);
   const hiddenCount = useMemo(() => hiddenActivityCount(thread, live), [thread, live]);
-  const hiddenMarkdown = useMemo(() => renderHiddenActivityMarkdown(thread, live), [thread, live]);
   const latestMessageId = messages[0]?.id;
   const model = live?.state.latestModel;
+  const latestAssistant = messages.find((message) => message.role === "assistant");
 
-  async function sendMessage(text: string) {
+  function exportOptions() {
+    return {
+      title: threadTitle(thread),
+      source: surface === "codex-app" ? "Codex App" : "Codex CLI",
+      cwd: thread.cwd,
+      messages,
+      repository,
+    };
+  }
+
+  async function copyThreadMarkdown() {
+    await Clipboard.copy(exportThreadMarkdown(exportOptions()));
+    await showHUD("Copied thread Markdown");
+  }
+
+  async function copyHandoffPrompt() {
+    await Clipboard.copy(handoffPrompt(exportOptions()));
+    await showHUD("Copied handoff prompt");
+  }
+
+  async function sendMessage(text: string, attachments: string[] = []) {
     if (!clients) throw new Error("Codex connection is not ready");
-    await sendThreadMessage(clients, thread.id, text);
+    await sendThreadMessage(clients, thread.id, text, attachments);
     await refresh(clients);
   }
 
@@ -284,6 +384,7 @@ export function ThreadDetail(props: {
               icon={Icon.Message}
               target={
                 <PromptForm
+                  agentName="Codex"
                   title={working ? "Steer Codex" : "Send Message"}
                   placeholder={
                     working ? "Add context or redirect the current turn…" : "Ask Codex to continue…"
@@ -298,6 +399,7 @@ export function ThreadDetail(props: {
             icon={Icon.Text}
             target={
               <PromptForm
+                agentName="Codex"
                 title={working ? "Steer Codex" : "Send Message"}
                 placeholder={
                   working ? "Add context or redirect the current turn…" : "Ask Codex to continue…"
@@ -322,11 +424,13 @@ export function ThreadDetail(props: {
               <Action
                 title="Approve Once"
                 icon={Icon.CheckCircle}
+                shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
                 onAction={() => answerDesktopApproval(request, "accept")}
               />
               <Action
                 title="Approve for Session"
                 icon={Icon.Shield}
+                shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
                 onAction={() => answerDesktopApproval(request, "acceptForSession")}
               />
               <Action
@@ -341,11 +445,13 @@ export function ThreadDetail(props: {
               <Action
                 title="Allow for Turn"
                 icon={Icon.CheckCircle}
+                shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
                 onAction={() => answerDesktopPermissions(request, "turn")}
               />
               <Action
                 title="Allow for Session"
                 icon={Icon.Shield}
+                shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
                 onAction={() => answerDesktopPermissions(request, "session")}
               />
               <Action
@@ -383,11 +489,13 @@ export function ThreadDetail(props: {
                 <Action
                   title="Approve Once"
                   icon={Icon.CheckCircle}
+                  shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
                   onAction={() => answerAppApproval(request, "accept")}
                 />
                 <Action
                   title="Approve for Session"
                   icon={Icon.Shield}
+                  shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
                   onAction={() => answerAppApproval(request, "acceptForSession")}
                 />
                 <Action
@@ -425,11 +533,13 @@ export function ThreadDetail(props: {
                 <Action
                   title="Allow for Turn"
                   icon={Icon.CheckCircle}
+                  shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
                   onAction={() => answerAppPermissions(request, "turn")}
                 />
                 <Action
                   title="Allow for Session"
                   icon={Icon.Shield}
+                  shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
                   onAction={() => answerAppPermissions(request, "session")}
                 />
                 <Action
@@ -447,9 +557,9 @@ export function ThreadDetail(props: {
         <ActionPanel.Section title="Thread">
           {hiddenCount ? (
             <Action.Push
-              title={`View Hidden Activity (${hiddenCount})`}
+              title={`Inspect Activity (${hiddenCount})`}
               icon={Icon.Eye}
-              target={<Detail navigationTitle="Hidden Activity" markdown={hiddenMarkdown} />}
+              target={<CodexActivityInspector thread={thread} live={live} />}
             />
           ) : null}
           <Action
@@ -464,6 +574,26 @@ export function ThreadDetail(props: {
             shortcut={Keyboard.Shortcut.Common.Refresh}
             onAction={() => refresh()}
           />
+          {repository ? (
+            <Action.Push
+              title="View Repository Context"
+              icon={Icon.CodeBlock}
+              target={
+                <Detail
+                  navigationTitle="Repository Context"
+                  markdown={renderRepositoryMarkdown(repository)}
+                />
+              }
+            />
+          ) : null}
+          <Action.ShowInFinder title="Show Project in Finder" path={thread.cwd} />
+          {repository?.remoteUrl ? (
+            <Action
+              title="Open Repository Remote"
+              icon={Icon.Globe}
+              onAction={() => open(repository.remoteUrl!)}
+            />
+          ) : null}
           <Action.CopyToClipboard title="Copy Thread ID" content={thread.id} />
           <Action.CopyToClipboard
             title="Copy Working Directory"
@@ -471,11 +601,37 @@ export function ThreadDetail(props: {
             icon={Icon.Folder}
           />
         </ActionPanel.Section>
+        <ActionPanel.Section title="Export and Handoff">
+          <Action.Push
+            title="Hand off to Claude Code"
+            icon="claude.svg"
+            target={
+              <CodexHandoffTarget
+                thread={thread}
+                surface={surface}
+                messages={messages}
+                repository={repository}
+              />
+            }
+          />
+          {latestAssistant ? (
+            <Action.CopyToClipboard
+              title="Copy Latest Codex Response"
+              content={latestAssistant.text}
+            />
+          ) : null}
+          <Action
+            title="Copy Thread as Markdown"
+            icon={Icon.Clipboard}
+            onAction={copyThreadMarkdown}
+          />
+          <Action title="Copy Handoff Prompt" icon={Icon.Clipboard} onAction={copyHandoffPrompt} />
+        </ActionPanel.Section>
       </ActionPanel>
     );
   }
 
-  function detailMetadata(turnId: string) {
+  function detailMetadata(turnId?: string, approval?: ApprovalDetails) {
     const changes = fileChangeStats(thread, live, turnId);
     return (
       <List.Item.Detail.Metadata>
@@ -499,7 +655,46 @@ export function ThreadDetail(props: {
           </List.Item.Detail.Metadata.TagList>
         ) : null}
         <List.Item.Detail.Metadata.Separator />
+        {approval ? (
+          <>
+            <List.Item.Detail.Metadata.Label
+              title="Approval"
+              text={approval.kind}
+              icon={Icon.ExclamationMark}
+            />
+            <List.Item.Detail.Metadata.Label title="Request" text={approval.summary} />
+            {approval.reason ? (
+              <List.Item.Detail.Metadata.Label title="Reason" text={approval.reason} />
+            ) : null}
+            {approval.cwd ? (
+              <List.Item.Detail.Metadata.Label
+                title="Requested CWD"
+                text={approval.cwd}
+                icon={Icon.Folder}
+              />
+            ) : null}
+            {approval.grantRoot ? (
+              <List.Item.Detail.Metadata.Label
+                title="Write Root"
+                text={approval.grantRoot}
+                icon={Icon.Folder}
+              />
+            ) : null}
+            {approval.environment ? (
+              <List.Item.Detail.Metadata.Label title="Environment" text={approval.environment} />
+            ) : null}
+            <List.Item.Detail.Metadata.Label title="Approval Source" text={approval.source} />
+            <List.Item.Detail.Metadata.Separator />
+          </>
+        ) : null}
         <List.Item.Detail.Metadata.Label title="Project" text={thread.cwd} icon={Icon.Folder} />
+        {repository ? (
+          <List.Item.Detail.Metadata.Label
+            title="Git"
+            text={`${repository.branch} · ${repository.dirty ? "changed" : "clean"}`}
+            icon={Icon.Code}
+          />
+        ) : null}
         {typeof model === "string" ? (
           <List.Item.Detail.Metadata.Label title="Model" text={model} icon={Icon.Stars} />
         ) : null}
@@ -548,9 +743,127 @@ export function ThreadDetail(props: {
       filtering={false}
       searchText={draft}
       onSearchTextChange={setDraft}
-      searchBarPlaceholder={working ? "Steer Codex…  ↵ send" : "Message Codex…  ↵ send"}
+      searchBarPlaceholder={
+        hasVisibleApproval && !draft
+          ? "Approval required · select the request below"
+          : working
+            ? "Steer Codex…  ↵ send"
+            : "Message Codex…  ↵ send"
+      }
       actions={actions()}
     >
+      {visibleDesktopApprovals.map((request) => {
+        const permissions = request.method === "item/permissions/requestApproval";
+        const details = approvalDetails(request.method, request.params, "Codex App");
+        return (
+          <List.Item
+            key={`desktop-approval:${String(request.id)}`}
+            id={`desktop-approval:${String(request.id)}`}
+            title={details.summary}
+            subtitle="Approval required · Codex App"
+            icon={{ source: Icon.ExclamationMark, tintColor: Color.Orange }}
+            accessories={[{ tag: { value: "Approve", color: Color.Orange } }]}
+            detail={
+              <List.Item.Detail
+                markdown={details.markdown}
+                metadata={detailMetadata(details.turnId ?? activeTurnId ?? undefined, details)}
+              />
+            }
+            actions={
+              <ActionPanel>
+                <ActionPanel.Section title={details.summary}>
+                  <Action
+                    title={permissions ? "Allow for Turn" : "Approve Once"}
+                    icon={Icon.CheckCircle}
+                    onAction={() =>
+                      permissions
+                        ? answerDesktopPermissions(request, "turn")
+                        : answerDesktopApproval(request, "accept")
+                    }
+                  />
+                  <Action
+                    title={permissions ? "Allow for Session" : "Approve for Session"}
+                    icon={Icon.Shield}
+                    onAction={() =>
+                      permissions
+                        ? answerDesktopPermissions(request, "session")
+                        : answerDesktopApproval(request, "acceptForSession")
+                    }
+                  />
+                  <Action
+                    title="Decline"
+                    icon={Icon.XMarkCircle}
+                    style={Action.Style.Destructive}
+                    onAction={() =>
+                      permissions
+                        ? answerDesktopPermissions(request, "decline")
+                        : answerDesktopApproval(request, "decline")
+                    }
+                  />
+                </ActionPanel.Section>
+              </ActionPanel>
+            }
+          />
+        );
+      })}
+      {visibleAppApprovals.map((request) => {
+        const permissions = request.method === "item/permissions/requestApproval";
+        const params =
+          request.params && typeof request.params === "object"
+            ? (request.params as Record<string, unknown>)
+            : {};
+        const details = approvalDetails(request.method ?? "approval", params, "Codex app-server");
+        return (
+          <List.Item
+            key={`app-approval:${String(request.id)}`}
+            id={`app-approval:${String(request.id)}`}
+            title={details.summary}
+            subtitle="Approval required · Codex app-server"
+            icon={{ source: Icon.ExclamationMark, tintColor: Color.Orange }}
+            accessories={[{ tag: { value: "Approve", color: Color.Orange } }]}
+            detail={
+              <List.Item.Detail
+                markdown={details.markdown}
+                metadata={detailMetadata(details.turnId ?? activeTurnId ?? undefined, details)}
+              />
+            }
+            actions={
+              <ActionPanel>
+                <ActionPanel.Section title={details.summary}>
+                  <Action
+                    title={permissions ? "Allow for Turn" : "Approve Once"}
+                    icon={Icon.CheckCircle}
+                    onAction={() =>
+                      permissions
+                        ? answerAppPermissions(request, "turn")
+                        : answerAppApproval(request, "accept")
+                    }
+                  />
+                  <Action
+                    title={permissions ? "Allow for Session" : "Approve for Session"}
+                    icon={Icon.Shield}
+                    onAction={() =>
+                      permissions
+                        ? answerAppPermissions(request, "session")
+                        : answerAppApproval(request, "acceptForSession")
+                    }
+                  />
+                  <Action
+                    title="Decline"
+                    icon={Icon.XMarkCircle}
+                    style={Action.Style.Destructive}
+                    onAction={() =>
+                      permissions
+                        ? answerAppPermissions(request, "decline")
+                        : answerAppApproval(request, "decline")
+                    }
+                  />
+                </ActionPanel.Section>
+              </ActionPanel>
+            }
+          />
+        );
+      })}
       {messages.length ? (
         messages.map((message) => (
           <List.Item

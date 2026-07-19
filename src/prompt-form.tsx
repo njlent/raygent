@@ -6,12 +6,13 @@ import type { DesktopRequest } from "./codex/types";
 export function PromptForm(props: {
   title: string;
   placeholder: string;
-  onSubmit: (text: string) => Promise<void>;
+  agentName?: string;
+  onSubmit: (text: string, attachments: string[]) => Promise<void>;
 }) {
   const { pop } = useNavigation();
   const [error, setError] = useState<string>();
 
-  async function submit(values: { prompt: string }) {
+  async function submit(values: { prompt: string; attachments: string[] }) {
     const prompt = values.prompt.trim();
     if (!prompt) {
       setError("Write a message first.");
@@ -20,7 +21,7 @@ export function PromptForm(props: {
     setError(undefined);
     const toast = await showToast({ style: Toast.Style.Animated, title: "Sending to Codex…" });
     try {
-      await props.onSubmit(prompt);
+      await props.onSubmit(prompt, values.attachments ?? []);
       toast.style = Toast.Style.Success;
       toast.title = "Sent to Codex";
       pop();
@@ -48,7 +49,16 @@ export function PromptForm(props: {
         onChange={() => setError(undefined)}
         autoFocus
       />
-      <Form.Description text="The message is sent to the same live Codex thread. While Codex works, it steers the active turn." />
+      <Form.FilePicker
+        id="attachments"
+        title="Context"
+        allowMultipleSelection
+        canChooseDirectories
+        canChooseFiles
+      />
+      <Form.Description
+        text={`Local files are shared as context. The message goes to this ${props.agentName ?? "Codex"} thread.`}
+      />
     </Form>
   );
 }

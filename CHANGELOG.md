@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+- Waited for Codex connection and desktop status probes before publishing Attention Center state, with faster foreground and background refreshes.
+- Grouped Attention Center tasks by project while keeping written state/source labels and state icons on each row.
+- Added a system-tinted prism idle icon and outlined working indicator to the Attention Center menu-bar item.
+- Rebuilt the Attention Center around live active tasks, configurable recent-active history, project grouping, and direct thread opening inside raygent.
+- Prevented live-thread out-of-memory crashes by generating exports and bounded activity reports only when opened or copied.
+- Expanded approval rows with structured request context and the full thread state, changes, project, Git, model, and transport metadata.
+- Restored Return in the overview to always open a thread instead of approving it.
+- Preserved the lightweight last-known Codex App `Ready` state after its row loses focus.
+- Kept active Codex App task states live after their rows lose focus, without retaining completed snapshots.
+- Fixed Attention Center updates for new approval requests and added direct approval actions and shortcuts in raygent.
+- Enabled unified-list project grouping by default while keeping it configurable.
+- Fixed unified-list memory growth from retaining Codex desktop snapshots after moving selection.
+- Distinguished Codex App, Codex CLI, and Claude Code when starting tasks, with live harness-specific model, effort, and permission discovery.
+- Added incremental Claude history watching, lazy Codex desktop following, diagnostics, configurable attention and project views, new tasks with attachments, rich activity inspection, Claude streaming, transcript handoff, and repository context.
 - Assigned distinct prism, Codex, and Claude icons to the unified and source-specific Raycast commands.
 - Added dedicated Codex App, Codex CLI, and Claude Code commands plus a unified date-sorted raygent history with source icons, archived sessions, replies, terminal resume, hidden tools, and file totals.
 - Reworked thread view into a stable newest-first chat feed with direct replies, hidden tool activity, and Codex-style file-change totals.
