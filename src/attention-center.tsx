@@ -30,7 +30,7 @@ import type { ClaudeThread } from "./claude/types";
 
 const STATUS_STORAGE_KEY = "attention-center-statuses-v1";
 const RECENT_STORAGE_KEY = "attention-center-recent-v1";
-const DESKTOP_PROBE_LIMIT = 5;
+const DESKTOP_PROBE_LIMIT = 3;
 const DESKTOP_PROBE_TIMEOUT_MS = 2_000;
 
 type AttentionEntry = {
@@ -119,6 +119,12 @@ export default function AttentionCenterCommand() {
   const followedThreads = useRef(new Map<string, () => void>());
   const probeTimers = useRef(new Map<string, NodeJS.Timeout>());
   const desktopProbes = useRef(new Map<string, number>());
+  const probeResolvers = useRef(new Map<string, () => void>());
+
+  function resolveProbe(threadId: string) {
+    probeResolvers.current.get(threadId)?.();
+    probeResolvers.current.delete(threadId);
+  }
 
   function releaseFollow(threadId: string) {
     const timer = probeTimers.current.get(threadId);
@@ -126,6 +132,7 @@ export default function AttentionCenterCommand() {
     probeTimers.current.delete(threadId);
     followedThreads.current.get(threadId)?.();
     followedThreads.current.delete(threadId);
+    resolveProbe(threadId);
   }
 
   useEffect(() => {
@@ -141,7 +148,14 @@ export default function AttentionCenterCommand() {
       .catch((cause) => {
         if (!active) return;
         setConnectionError(`Codex: ${cause instanceof Error ? cause.message : String(cause)}`);
-        setIsLoading(false);
+        void loadClaudeThreads(Number(preferences.threadLimit || 50))
+          .then((threads) => {
+            if (active) setClaudeThreads(threads);
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            if (active) setIsLoading(false);
+          });
       });
 
     return () => {
@@ -171,6 +185,7 @@ export default function AttentionCenterCommand() {
     if (!desktop) return;
     const onThreadStatus = (threadId: string, status: ThreadStatus) => {
       setDesktopStatuses((current) => ({ ...current, [threadId]: status }));
+      resolveProbe(threadId);
       if (status.type === "active") {
         const timer = probeTimers.current.get(threadId);
         if (timer) clearTimeout(timer);
@@ -206,13 +221,13 @@ export default function AttentionCenterCommand() {
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !clients) return;
     let active = true;
     let refreshing = false;
 
-    const probeDesktopThreads = (threads: CodexThread[]) => {
+    const probeDesktopThreads = (threads: CodexThread[]): Promise<void> => {
       const desktop = clients?.desktop;
-      if (!desktop) return;
+      if (!desktop) return Promise.resolve();
       const currentIds = new Set(threads.map((thread) => thread.id));
       for (const threadId of followedThreads.current.keys()) {
         if (!currentIds.has(threadId)) releaseFollow(threadId);
@@ -221,17 +236,23 @@ export default function AttentionCenterCommand() {
       const candidates = sortNewestFirst(
         threads.filter((thread) => codexThreadSource(thread) === "codex-app"),
       ).slice(0, DESKTOP_PROBE_LIMIT);
+      const probes: Promise<void>[] = [];
       for (const thread of candidates) {
         if (followedThreads.current.has(thread.id)) continue;
         if (desktopProbes.current.get(thread.id) === thread.updatedAt) continue;
         desktopProbes.current.set(thread.id, thread.updatedAt);
+        probes.push(
+          new Promise<void>((resolve) => {
+            probeResolvers.current.set(thread.id, resolve);
+          }),
+        );
         followedThreads.current.set(thread.id, desktop.followStatus(thread.id));
         probeTimers.current.set(
           thread.id,
           setTimeout(() => releaseFollow(thread.id), DESKTOP_PROBE_TIMEOUT_MS),
         );
-        break;
       }
+      return Promise.all(probes).then(() => undefined);
     };
 
     const refresh = async () => {
@@ -239,26 +260,22 @@ export default function AttentionCenterCommand() {
       refreshing = true;
       try {
         const [codexResult, claudeResult] = await Promise.allSettled([
-          clients
-            ? clients.appServer.listThreads(
-                Number(preferences.threadLimit || 50),
-                false,
-                undefined,
-                false,
-              )
-            : Promise.reject(new Error("connecting")),
+          clients.appServer.listThreads(
+            Number(preferences.threadLimit || 50),
+            false,
+            undefined,
+            false,
+          ),
           loadClaudeThreads(Number(preferences.threadLimit || 50)),
         ]);
         if (!active) return;
         if (codexResult.status === "fulfilled") {
           setCodexThreads(codexResult.value);
-          probeDesktopThreads(codexResult.value);
+          await probeDesktopThreads(codexResult.value);
         }
         if (claudeResult.status === "fulfilled") setClaudeThreads(claudeResult.value);
         const failures = [
-          codexResult.status === "rejected" && clients
-            ? `Codex: ${String(codexResult.reason)}`
-            : null,
+          codexResult.status === "rejected" ? `Codex: ${String(codexResult.reason)}` : null,
           claudeResult.status === "rejected" ? `Claude: ${String(claudeResult.reason)}` : null,
         ].filter(Boolean);
         setError(failures.length ? failures.join(" · ") : undefined);
@@ -271,7 +288,7 @@ export default function AttentionCenterCommand() {
     };
 
     void refresh();
-    const timer = setInterval(() => void refresh(), 5_000);
+    const timer = setInterval(() => void refresh(), 2_000);
     return () => {
       active = false;
       clearInterval(timer);

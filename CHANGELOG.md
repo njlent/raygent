@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Waited for Codex connection and desktop status probes before publishing Attention Center state, with faster foreground and background refreshes.
 - Grouped Attention Center tasks by project while keeping written state/source labels and state icons on each row.
 - Added a system-tinted prism idle icon and outlined working indicator to the Attention Center menu-bar item.
 - Rebuilt the Attention Center around live active tasks, configurable recent-active history, project grouping, and direct thread opening inside raygent.

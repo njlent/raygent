@@ -70,7 +70,7 @@
       "description": "Monitor agent tasks that need attention from the menu bar",
       "icon": "icon_prism-big.png",
       "mode": "menu-bar",
-      "interval": "30s"
+      "interval": "10s"
     }
   ],
   "preferences": [
