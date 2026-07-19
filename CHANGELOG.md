@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fixed unified-list memory growth from retaining Codex desktop snapshots after moving selection.
 - Distinguished Codex App, Codex CLI, and Claude Code when starting tasks, with live harness-specific model, effort, and permission discovery.
 - Added incremental Claude history watching, lazy Codex desktop following, diagnostics, configurable attention and project views, new tasks with attachments, rich activity inspection, Claude streaming, transcript handoff, and repository context.
 - Assigned distinct prism, Codex, and Claude icons to the unified and source-specific Raycast commands.

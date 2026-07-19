@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyDesktopPatches } from "../src/codex/desktop-ipc-client";
+import { applyDesktopPatches, isDesktopThreadFollowed } from "../src/codex/desktop-ipc-client";
 import type { DesktopConversationState } from "../src/codex/types";
 
 test("applies Codex desktop object and array patches", () => {
@@ -55,4 +55,12 @@ test("creates missing arrays when a numeric patch segment follows", () => {
 
   assert.ok(Array.isArray(state.queue));
   assert.equal(state.queue?.[0]?.value, "first");
+});
+
+test("rejects late desktop snapshots after a thread is unfollowed", () => {
+  const followed = new Map<string, number>([["current", 1]]);
+
+  assert.equal(isDesktopThreadFollowed(followed, "current"), true);
+  followed.delete("current");
+  assert.equal(isDesktopThreadFollowed(followed, "current"), false);
 });

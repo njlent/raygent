@@ -163,9 +163,19 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
     const onLiveThread = (live: LiveThread) => {
       setLiveThreads((current) => ({ ...current, [live.threadId]: live }));
     };
+    const onLiveThreadRemoved = (threadId: string) => {
+      setLiveThreads((current) => {
+        if (!current[threadId]) return current;
+        const next = { ...current };
+        delete next[threadId];
+        return next;
+      });
+    };
     desktop.on("liveThread", onLiveThread);
+    desktop.on("liveThreadRemoved", onLiveThreadRemoved);
     return () => {
       desktop.off("liveThread", onLiveThread);
+      desktop.off("liveThreadRemoved", onLiveThreadRemoved);
     };
   }, [clients]);
 

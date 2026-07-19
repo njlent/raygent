@@ -90,6 +90,13 @@ export function applyDesktopPatches(
   return state;
 }
 
+export function isDesktopThreadFollowed(
+  followedThreads: ReadonlyMap<string, number>,
+  threadId: string,
+): boolean {
+  return (followedThreads.get(threadId) ?? 0) > 0;
+}
+
 export class DesktopIpcClient extends EventEmitter {
   private socket: net.Socket | null = null;
   private buffer = Buffer.alloc(0);
@@ -131,6 +138,7 @@ export class DesktopIpcClient extends EventEmitter {
       else {
         this.followedThreads.delete(threadId);
         this.liveThreads.delete(threadId);
+        this.emit("liveThreadRemoved", threadId);
         this.setFollowing(threadId, false);
       }
     };
@@ -360,6 +368,7 @@ export class DesktopIpcClient extends EventEmitter {
       | { type: "patches"; baseRevision: number; revision: number; patches: DesktopPatch[] }
       | undefined;
     if (typeof threadId !== "string" || !change || !message.sourceClientId) return;
+    if (!isDesktopThreadFollowed(this.followedThreads, threadId)) return;
 
     if (change.type === "snapshot") {
       const live: LiveThread = {
