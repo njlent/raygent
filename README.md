@@ -25,7 +25,7 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 - Use **raygent** for one unified list, or open dedicated **Codex App Threads**, **Codex CLI Threads**, and **Claude Code Threads** commands.
 - Start a distinct Codex App, Codex CLI, or Claude Code task with a project, task name, local file context, and live harness-specific model, effort, and permission choices.
 - Browse and search current, past, and archived Codex threads plus local Claude Code history.
-- Optionally group the unified list by project; project grouping is disabled by default.
+- Group the unified list by project by default; disable project grouping in extension preferences for one timeline.
 - Sort every thread list strictly by last-updated date, newest first.
 - Identify every unified-list source using the far-right Codex or Claude icon; Codex always uses the Codex mark.
 - See live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states with distinct icons and colors.

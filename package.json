@@ -145,7 +145,7 @@
       "description": "Group the unified thread list by working directory instead of one timeline.",
       "type": "checkbox",
       "required": false,
-      "default": false,
+      "default": true,
       "label": "Group threads by project"
     }
   ],
