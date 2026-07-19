@@ -1,4 +1,5 @@
 import {
+  Color,
   Icon,
   LaunchType,
   LocalStorage,
@@ -339,7 +340,7 @@ export default function AttentionCenterCommand() {
 
   return (
     <MenuBarExtra
-      icon="prism_icon.svg"
+      icon={{ source: "prism_icon.svg", tintColor: Color.PrimaryText }}
       title={selected.active.length ? String(selected.active.length) : undefined}
       tooltip={`${selected.active.length} active · ${attentionCount} need attention`}
       isLoading={isLoading}
