@@ -339,13 +339,7 @@ export default function AttentionCenterCommand() {
 
   return (
     <MenuBarExtra
-      icon={
-        attentionCount
-          ? Icon.ExclamationMark
-          : selected.active.length
-            ? Icon.CircleProgress
-            : "icon_prism-big.png"
-      }
+      icon="prism_icon.svg"
       title={selected.active.length ? String(selected.active.length) : undefined}
       tooltip={`${selected.active.length} active · ${attentionCount} need attention`}
       isLoading={isLoading}
