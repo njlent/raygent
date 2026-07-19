@@ -35,7 +35,7 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 - See Codex-style file totals with files changed, additions, and deletions in the information pane.
 - Send a new message to an idle thread or steer a running turn.
 - Stop the current turn.
-- Approve pending command and file-change requests directly with Return in the unified list, or `Command-Shift-A` inside a thread.
+- Open any thread with Return, then approve from its visible approval row; `Command-Shift-A` remains available as an optional shortcut.
 - Answer Codex user-input questions.
 - Monitor approvals, input requests, completions, and failures from the configurable menu-bar Attention Center, refreshed every five seconds.
 - Inspect command output, tool inputs, reasoning summaries, changed files, and Codex diffs.

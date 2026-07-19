@@ -383,6 +383,22 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
         ]}
         actions={
           <ActionPanel>
+            <Action.Push
+              title="Open Thread"
+              icon={Icon.Sidebar}
+              target={
+                entry.claude ? (
+                  <ClaudeThreadDetail initialThread={entry.claude} preferences={preferences} />
+                ) : (
+                  <ThreadDetail
+                    initialThread={entry.codex!}
+                    initialLive={entry.live}
+                    preferences={preferences}
+                    surface={entry.source as "codex-app" | "codex-cli"}
+                  />
+                )
+              }
+            />
             {approval ? (
               <>
                 <Action
@@ -405,23 +421,6 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
                 />
               </>
             ) : null}
-            <Action.Push
-              title="Open Thread"
-              icon={Icon.Sidebar}
-              shortcut={approval ? Keyboard.Shortcut.Common.Open : undefined}
-              target={
-                entry.claude ? (
-                  <ClaudeThreadDetail initialThread={entry.claude} preferences={preferences} />
-                ) : (
-                  <ThreadDetail
-                    initialThread={entry.codex!}
-                    initialLive={entry.live}
-                    preferences={preferences}
-                    surface={entry.source as "codex-app" | "codex-cli"}
-                  />
-                )
-              }
-            />
             <Action.Push
               title="New Agent Task"
               icon={Icon.Plus}
