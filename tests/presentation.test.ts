@@ -6,6 +6,7 @@ import {
   fileChangeStats,
   hiddenActivityCount,
 } from "../src/codex/conversation";
+import { effectiveDesktopListStatus } from "../src/codex/desktop-ipc-client";
 import type { CodexThread } from "../src/codex/types";
 
 function threadWithItems(items: CodexThread["turns"][number]["items"]): CodexThread {
@@ -74,4 +75,30 @@ test("summarizes unique files and changed lines", () => {
   ]);
 
   assert.deepEqual(fileChangeStats(thread), { files: 3, additions: 3, deletions: 2 });
+});
+
+test("keeps the lightweight last-known desktop status after unfocus", () => {
+  const thread = threadWithItems([]);
+  thread.status = { type: "notLoaded" };
+
+  assert.deepEqual(effectiveDesktopListStatus(thread.status, undefined, { type: "idle" }), {
+    type: "idle",
+  });
+
+  assert.deepEqual(
+    effectiveDesktopListStatus(
+      thread.status,
+      { type: "active", activeFlags: [] },
+      { type: "idle" },
+    ),
+    {
+      type: "active",
+      activeFlags: [],
+    },
+  );
+
+  thread.status = { type: "systemError" };
+  assert.deepEqual(effectiveDesktopListStatus(thread.status, undefined, { type: "idle" }), {
+    type: "systemError",
+  });
 });

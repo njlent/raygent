@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Preserved the lightweight last-known Codex App `Ready` state after its row loses focus.
 - Kept active Codex App task states live after their rows lose focus, without retaining completed snapshots.
 - Fixed Attention Center updates for new approval requests and added direct approval actions and shortcuts in raygent.
 - Enabled unified-list project grouping by default while keeping it configurable.

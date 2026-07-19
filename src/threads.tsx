@@ -13,10 +13,10 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { CodexThread, LiveThread, Preferences, ThreadStatus } from "./codex/types";
-import { shouldRetainDesktopFollow } from "./codex/desktop-ipc-client";
+import { effectiveDesktopListStatus, shouldRetainDesktopFollow } from "./codex/desktop-ipc-client";
 import type { ControllerClients } from "./codex/controller";
 import { connectController, isApprovalRequest, resumeCodexInTerminal } from "./codex/controller";
-import { effectiveStatus, presentStatus, threadTitle } from "./codex/presentation";
+import { presentStatus, threadTitle } from "./codex/presentation";
 import { ThreadDetail } from "./thread-detail";
 import type { ClaudeThread } from "./claude/types";
 import { loadClaudeThreads, subscribeClaudeHistory } from "./claude/history";
@@ -65,6 +65,9 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
   const [codexThreads, setCodexThreads] = useState<CodexThread[]>([]);
   const [claudeThreads, setClaudeThreads] = useState<ClaudeThread[]>([]);
   const [liveThreads, setLiveThreads] = useState<Record<string, LiveThread>>({});
+  const [lastKnownDesktopStatuses, setLastKnownDesktopStatuses] = useState<
+    Record<string, ThreadStatus>
+  >({});
   const [clients, setClients] = useState<ControllerClients>();
   const [filter, setFilter] = useState<ThreadFilter>("all");
   const [selectedEntryId, setSelectedEntryId] = useState<string>();
@@ -163,11 +166,18 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
     if (!clients?.desktop) return;
     const desktop = clients.desktop;
     const onLiveThread = (live: LiveThread) => {
-      const retain = shouldRetainDesktopFollow(live.state.threadRuntimeStatus);
+      const liveStatus = live.state.threadRuntimeStatus;
+      const retain = shouldRetainDesktopFollow(liveStatus);
       if (retain) {
         if (!retainedActiveFollows.current.has(live.threadId)) {
           retainedActiveFollows.current.set(live.threadId, desktop.follow(live.threadId));
         }
+      }
+      if (liveStatus) {
+        setLastKnownDesktopStatuses((current) => ({
+          ...current,
+          [live.threadId]: liveStatus,
+        }));
       }
       setLiveThreads((current) => ({ ...current, [live.threadId]: live }));
       if (!retain) {
@@ -226,7 +236,11 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
         preview: thread.preview,
         cwd: thread.cwd,
         updatedAt: thread.updatedAt,
-        status: effectiveStatus(thread, live),
+        status: effectiveDesktopListStatus(
+          thread.status,
+          live?.state.threadRuntimeStatus,
+          lastKnownDesktopStatuses[thread.id],
+        ),
         archived: thread.archived,
         codex: thread,
         live,
@@ -247,7 +261,14 @@ export function AgentThreadsCommand(props: { scope: ThreadScope }) {
     return sortNewestFirst([...codex, ...claude])
       .filter((entry) => matchesThreadFilter(entry, filter))
       .slice(0, limit);
-  }, [claudeThreads, codexThreads, filter, liveThreads, preferences.threadLimit]);
+  }, [
+    claudeThreads,
+    codexThreads,
+    filter,
+    lastKnownDesktopStatuses,
+    liveThreads,
+    preferences.threadLimit,
+  ]);
   const projects = useMemo(
     () =>
       [

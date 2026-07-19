@@ -101,6 +101,16 @@ export function shouldRetainDesktopFollow(status?: ThreadStatus): boolean {
   return status?.type === "active";
 }
 
+export function effectiveDesktopListStatus(
+  threadStatus: ThreadStatus,
+  liveStatus?: ThreadStatus,
+  lastKnownDesktopStatus?: ThreadStatus,
+): ThreadStatus {
+  if (liveStatus) return liveStatus;
+  if (threadStatus.type !== "notLoaded") return threadStatus;
+  return lastKnownDesktopStatus ?? threadStatus;
+}
+
 export class DesktopIpcClient extends EventEmitter {
   private socket: net.Socket | null = null;
   private buffer = Buffer.alloc(0);
