@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Replaced every Raycast command icon with one native-style indigo Raygent badge and white prism mark.
 - Added Windows support with native Codex desktop named-pipe following, cross-platform executable discovery, process launching, terminal resume, Git inspection, Claude activity detection, paths, shortcuts, and diagnostics.
 - Preferred the standalone Codex CLI for Windows app-server connections and launched npm installs through their native binary without shell or JavaScript launcher windows inside Raycast's hardened host, while retaining desktop IPC for live app threads and the app-managed runtime as a fallback.
 - Fixed Resume in Terminal on Windows by opening a single normal PowerShell console with the thread command, and resumed Claude sessions from their original project directory even when their latest history used a nested working directory.

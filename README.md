@@ -1,6 +1,6 @@
 <div align="center">
 
- <h1> <img src="assets/icon_prism-big.png" width="100px">
+ <h1> <img src="assets/raygent.png" width="100px">
  <br/>
  Raygent</h1>
 

@@ -3,7 +3,7 @@
   "name": "raygent",
   "title": "raygent",
   "description": "View and control Codex and Claude Code threads from Raycast",
-  "icon": "icon_prism-big.png",
+  "icon": "raygent.png",
   "author": "njlent",
   "platforms": [
     "macOS",
@@ -21,7 +21,7 @@
       "title": "raygent",
       "subtitle": "All agent threads",
       "description": "Browse Codex App, Codex CLI, and Claude Code threads together",
-      "icon": "icon_prism-big.png",
+      "icon": "raygent.png",
       "mode": "view"
     },
     {
@@ -29,7 +29,7 @@
       "title": "Codex App Threads",
       "subtitle": "Desktop tasks",
       "description": "Browse and control Codex desktop app threads",
-      "icon": "icon_codex.png",
+      "icon": "raygent.png",
       "mode": "view"
     },
     {
@@ -37,7 +37,7 @@
       "title": "Codex CLI Threads",
       "subtitle": "Terminal sessions",
       "description": "Browse and continue current and past Codex CLI sessions",
-      "icon": "icon_codex.png",
+      "icon": "raygent.png",
       "mode": "view"
     },
     {
@@ -45,7 +45,7 @@
       "title": "Claude Code Threads",
       "subtitle": "Terminal sessions",
       "description": "Browse and continue current and past Claude Code sessions",
-      "icon": "icon_claude.png",
+      "icon": "raygent.png",
       "mode": "view"
     },
     {
@@ -53,7 +53,7 @@
       "title": "New Agent Task",
       "subtitle": "Codex App, CLI, or Claude",
       "description": "Start a harness-specific task with live model and permission options",
-      "icon": "icon_prism-big.png",
+      "icon": "raygent.png",
       "mode": "view"
     },
     {
@@ -61,7 +61,7 @@
       "title": "raygent Diagnostics",
       "subtitle": "Check local agent connections",
       "description": "Inspect Codex, Claude Code, history, and IPC health",
-      "icon": "icon_prism-big.png",
+      "icon": "raygent.png",
       "mode": "view"
     },
     {
@@ -69,7 +69,7 @@
       "title": "Agent Attention Center",
       "subtitle": "Approvals, input, and completions",
       "description": "Monitor agent tasks that need attention from the menu bar",
-      "icon": "icon_prism-big.png",
+      "icon": "raygent.png",
       "mode": "menu-bar",
       "interval": "10s"
     }
