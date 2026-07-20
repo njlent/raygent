@@ -22,12 +22,17 @@ import type {
   Preferences,
 } from "./codex/types";
 import { discoverClaudeCapabilities, runClaudeNewTask } from "./claude/runner";
+import {
+  discoverOpenCodeCapabilities,
+  openOpenCodeApp,
+  runOpenCodeNewTask,
+} from "./opencode/runner";
 import { isWindows } from "./agents/platform";
 
 const DEFAULT_VALUE = "__harness_default__";
 const EMPTY_CAPABILITIES: HarnessCapabilities = { models: [], permissions: [], efforts: [] };
 
-export type CreatedTask = { source: NewTaskOptions["source"]; id: string; cwd: string };
+export type CreatedTask = { source: NewTaskOptions["source"]; id?: string; cwd: string };
 
 export function NewTaskForm(props: {
   onCreated?: (task: CreatedTask) => Promise<void> | void;
@@ -53,9 +58,13 @@ export function NewTaskForm(props: {
     setCapabilityError(undefined);
     try {
       const next =
-        source === "claude"
-          ? await discoverClaudeCapabilities(preferences)
-          : await discoverCodexCapabilities(source, cwd || undefined, preferences);
+        source === "opencode-app"
+          ? EMPTY_CAPABILITIES
+          : source === "opencode-cli"
+            ? await discoverOpenCodeCapabilities(preferences)
+            : source === "claude"
+              ? await discoverClaudeCapabilities(preferences)
+              : await discoverCodexCapabilities(source, cwd || undefined, preferences);
       if (generation !== discoveryGeneration.current) return;
       setCapabilities(next);
       setModel((current) =>
@@ -75,7 +84,13 @@ export function NewTaskForm(props: {
     } finally {
       if (generation === discoveryGeneration.current) setIsLoadingCapabilities(false);
     }
-  }, [cwd, preferences.claudeExecutable, preferences.codexExecutable, source]);
+  }, [
+    cwd,
+    preferences.claudeExecutable,
+    preferences.codexExecutable,
+    preferences.opencodeExecutable,
+    source,
+  ]);
 
   useEffect(() => {
     void refreshCapabilities();
@@ -115,7 +130,7 @@ export function NewTaskForm(props: {
     if (!selectedCwd || !prompt) return;
     if (
       permission !== DEFAULT_VALUE &&
-      /bypass|danger|full[-_ ]?access/i.test(permission) &&
+      /auto|bypass|danger|full[-_ ]?access/i.test(permission) &&
       !(await confirmAlert({
         title: "Use unrestricted permissions?",
         message: `The selected ${permission} mode can let the agent make broad system changes.`,
@@ -127,7 +142,7 @@ export function NewTaskForm(props: {
 
     const toast = await showToast({ style: Toast.Style.Animated, title: "Starting agent task…" });
     try {
-      let id: string;
+      let id: string | undefined;
       if (source === "codex-app" || source === "codex-cli") {
         const thread = await startCodexTask(
           source,
@@ -143,7 +158,7 @@ export function NewTaskForm(props: {
           preferences,
         );
         id = thread.id;
-      } else {
+      } else if (source === "claude") {
         const created = await runClaudeNewTask(
           {
             cwd: selectedCwd,
@@ -164,6 +179,32 @@ export function NewTaskForm(props: {
             message: cause instanceof Error ? cause.message : String(cause),
           });
         });
+      } else if (source === "opencode-cli") {
+        const created = await runOpenCodeNewTask(
+          {
+            cwd: selectedCwd,
+            prompt,
+            attachments: values.attachments ?? [],
+            model: model === DEFAULT_VALUE ? undefined : model,
+            effort: effort === DEFAULT_VALUE ? undefined : effort,
+            permission: permission === DEFAULT_VALUE ? undefined : permission,
+            name: values.name,
+          },
+          preferences,
+        );
+        id = created.sessionId;
+        void created.run.done.catch(async (cause) => {
+          await showToast({
+            style: Toast.Style.Failure,
+            title: "OpenCode task failed",
+            message: cause instanceof Error ? cause.message : String(cause),
+          });
+        });
+      } else {
+        const context = (values.attachments ?? []).length
+          ? `\n\nLocal context files:\n${values.attachments.map((path) => `- ${path}`).join("\n")}`
+          : "";
+        await openOpenCodeApp(selectedCwd, `${prompt}${context}`);
       }
       toast.style = Toast.Style.Success;
       toast.title =
@@ -171,7 +212,11 @@ export function NewTaskForm(props: {
           ? "Codex App task started"
           : source === "codex-cli"
             ? "Codex CLI task started"
-            : "Claude task started";
+            : source === "claude"
+              ? "Claude task started"
+              : source === "opencode-cli"
+                ? "OpenCode CLI task started"
+                : "OpenCode App task opened";
       await props.onCreated?.({ source, id, cwd: selectedCwd });
       if (props.closeAfterCreate === "window") await closeMainWindow();
       else pop();
@@ -211,6 +256,8 @@ export function NewTaskForm(props: {
         <Form.Dropdown.Item value="codex-app" title="Codex App" icon="codex.png" />
         <Form.Dropdown.Item value="codex-cli" title="Codex CLI" icon="codex.png" />
         <Form.Dropdown.Item value="claude" title="Claude Code" icon="claude.svg" />
+        <Form.Dropdown.Item value="opencode-app" title="OpenCode App" icon="opencode.png" />
+        <Form.Dropdown.Item value="opencode-cli" title="OpenCode CLI" icon="opencode.png" />
       </Form.Dropdown>
       <Form.FilePicker
         id="cwd"
@@ -294,10 +341,18 @@ export function NewTaskForm(props: {
         text={
           capabilityError
             ? `Could not load harness options: ${capabilityError}`
-            : `Loaded live from ${source === "codex-app" ? (isWindows ? "the Windows Codex runtime" : "the bundled Codex App") : source === "codex-cli" ? "the configured Codex CLI" : "the installed Claude Code CLI"}. Use the Refresh action to reload.`
+            : source === "opencode-app"
+              ? "OpenCode App uses its current in-app model and permission settings."
+              : `Loaded live from ${source === "codex-app" ? (isWindows ? "the Windows Codex runtime" : "the bundled Codex App") : source === "codex-cli" ? "the configured Codex CLI" : source === "claude" ? "the installed Claude Code CLI" : "the installed OpenCode CLI"}. Use the Refresh action to reload.`
         }
       />
-      <Form.Description text="Codex receives native local-image and file mentions. Claude receives local paths as task context." />
+      <Form.Description
+        text={
+          source === "opencode-app"
+            ? "OpenCode App opens a native prompted session. Model, variant, and permission choices remain controlled by the app."
+            : "Codex receives native local-image and file mentions. Claude receives local paths as task context. OpenCode CLI receives files through native attachments."
+        }
+      />
     </Form>
   );
 }

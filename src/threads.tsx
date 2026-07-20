@@ -24,6 +24,10 @@ import type { ClaudeThread } from "./claude/types";
 import { loadClaudeThreads, subscribeClaudeHistory } from "./claude/history";
 import { ClaudeThreadDetail } from "./claude/thread-detail";
 import { resumeClaudeInTerminal } from "./claude/runner";
+import type { OpenCodeThread } from "./opencode/types";
+import { loadOpenCodeThreads } from "./opencode/history";
+import { OpenCodeThreadDetail } from "./opencode/thread-detail";
+import { openOpenCodeApp, resumeOpenCodeInTerminal } from "./opencode/runner";
 import { codexThreadSource, sourceIcon, sourceLabel, type AgentSource } from "./agents/source";
 import { sortNewestFirst } from "./agents/sort";
 import { matchesThreadFilter, type ThreadFilter } from "./agents/filter";
@@ -46,6 +50,7 @@ type Entry = {
   codex?: CodexThread;
   live?: LiveThread;
   claude?: ClaudeThread;
+  openCode?: OpenCodeThread;
 };
 
 type ThreadsLaunchContext = { threadKey?: string };
@@ -57,6 +62,7 @@ function titleForScope(scope: ThreadScope): string {
   if (scope === "all") return "raygent";
   if (scope === "codex-app") return "Codex App Threads";
   if (scope === "codex-cli") return "Codex CLI Threads";
+  if (scope === "opencode") return "OpenCode Threads";
   return "Claude Code Threads";
 }
 
@@ -67,7 +73,9 @@ function sourcesForScope(scope: ThreadScope): string[] | undefined {
 }
 
 function AgentThreadDetail(props: { entry: Entry; preferences: Preferences }) {
-  return props.entry.claude ? (
+  return props.entry.openCode ? (
+    <OpenCodeThreadDetail initialThread={props.entry.openCode} preferences={props.preferences} />
+  ) : props.entry.claude ? (
     <ClaudeThreadDetail initialThread={props.entry.claude} preferences={props.preferences} />
   ) : (
     <ThreadDetail
@@ -84,6 +92,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
   const { push } = useNavigation();
   const [codexThreads, setCodexThreads] = useState<CodexThread[]>([]);
   const [claudeThreads, setClaudeThreads] = useState<ClaudeThread[]>([]);
+  const [openCodeThreads, setOpenCodeThreads] = useState<OpenCodeThread[]>([]);
   const [liveThreads, setLiveThreads] = useState<Record<string, LiveThread>>({});
   const [lastKnownDesktopStatuses, setLastKnownDesktopStatuses] = useState<
     Record<string, ThreadStatus>
@@ -98,8 +107,10 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
   const clientsRef = useRef<ControllerClients | undefined>(undefined);
   const retainedActiveFollows = useRef(new Map<string, () => void>());
   const openedInitialThread = useRef(false);
-  const wantsCodex = props.scope !== "claude-code";
+  const wantsCodex =
+    props.scope === "all" || props.scope === "codex-app" || props.scope === "codex-cli";
   const wantsClaude = props.scope === "all" || props.scope === "claude-code";
+  const wantsOpenCode = props.scope === "all" || props.scope === "opencode";
 
   const load = useCallback(
     async (controller = clientsRef.current, showFailure = false) => {
@@ -139,6 +150,20 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
         );
       }
 
+      if (wantsOpenCode) {
+        jobs.push(
+          loadOpenCodeThreads(
+            limit,
+            props.scope === "all" && Boolean(preferences.includeSubagents),
+            preferences,
+          )
+            .then(setOpenCodeThreads)
+            .catch((cause) => {
+              failures.push(`OpenCode: ${cause instanceof Error ? cause.message : String(cause)}`);
+            }),
+        );
+      }
+
       await Promise.all(jobs);
       const message = failures.join("\n");
       setError(message || undefined);
@@ -151,7 +176,15 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
         });
       }
     },
-    [preferences.includeSubagents, preferences.threadLimit, props.scope, wantsClaude, wantsCodex],
+    [
+      preferences,
+      preferences.includeSubagents,
+      preferences.threadLimit,
+      props.scope,
+      wantsClaude,
+      wantsCodex,
+      wantsOpenCode,
+    ],
   );
 
   useEffect(() => {
@@ -173,7 +206,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
       })
       .catch((cause) => {
         if (!active) return;
-        if (wantsClaude) void load();
+        if (wantsClaude || wantsOpenCode) void load();
         else {
           setError(cause instanceof Error ? cause.message : String(cause));
           setIsLoading(false);
@@ -183,7 +216,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
     return () => {
       active = false;
     };
-  }, [load, preferences, wantsClaude, wantsCodex]);
+  }, [load, preferences, wantsClaude, wantsCodex, wantsOpenCode]);
 
   useEffect(() => {
     if (!clients?.desktop) return;
@@ -280,8 +313,20 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
       status: thread.status,
       claude: thread,
     }));
+    const openCode = openCodeThreads.map((thread): Entry => ({
+      key: `opencode:${thread.id}`,
+      source: "opencode",
+      id: thread.id,
+      title: thread.title,
+      preview: thread.preview,
+      cwd: thread.cwd,
+      updatedAt: thread.updatedAt,
+      status: thread.status,
+      archived: thread.archived,
+      openCode: thread,
+    }));
     const limit = Number(preferences.threadLimit || 50);
-    return sortNewestFirst([...codex, ...claude])
+    return sortNewestFirst([...codex, ...claude, ...openCode])
       .filter((entry) => matchesThreadFilter(entry, filter))
       .slice(0, limit);
   }, [
@@ -290,6 +335,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
     filter,
     lastKnownDesktopStatuses,
     liveThreads,
+    openCodeThreads,
     preferences.threadLimit,
   ]);
   const projects = useMemo(
@@ -298,11 +344,12 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
         ...new Set([
           ...codexThreads.map((thread) => thread.cwd),
           ...claudeThreads.map((thread) => thread.cwd),
+          ...openCodeThreads.map((thread) => thread.cwd),
         ]),
       ]
         .filter(Boolean)
         .sort((left, right) => left.localeCompare(right)),
-    [claudeThreads, codexThreads],
+    [claudeThreads, codexThreads, openCodeThreads],
   );
 
   useEffect(() => {
@@ -345,6 +392,8 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
         await resumeCodexInTerminal(entry.codex, preferences);
       } else if (entry.claude) {
         await resumeClaudeInTerminal(entry.claude, preferences);
+      } else if (entry.openCode) {
+        await openOpenCodeApp(entry.openCode.cwd);
       }
     } catch (cause) {
       await showToast({
@@ -448,11 +497,28 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
               target={<NewTaskForm onCreated={() => load(clients)} />}
             />
             <Action
-              title={entry.source === "codex-app" ? "Open in Codex App" : "Resume in Terminal"}
-              icon={entry.source === "codex-app" ? Icon.AppWindow : Icon.Terminal}
+              title={
+                entry.source === "codex-app"
+                  ? "Open in Codex App"
+                  : entry.source === "opencode"
+                    ? "Open in OpenCode App"
+                    : "Resume in Terminal"
+              }
+              icon={
+                entry.source === "codex-app" || entry.source === "opencode"
+                  ? Icon.AppWindow
+                  : Icon.Terminal
+              }
               shortcut={Keyboard.Shortcut.Common.OpenWith}
               onAction={() => openEntry(entry)}
             />
+            {entry.openCode ? (
+              <Action
+                title="Resume in Terminal"
+                icon={Icon.Terminal}
+                onAction={() => resumeOpenCodeInTerminal(entry.openCode!, preferences)}
+              />
+            ) : null}
             <Action
               title="Refresh Threads"
               icon={Icon.ArrowClockwise}
@@ -510,6 +576,11 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
                   value="claude-code"
                   icon={sourceIcon("claude-code")}
                 />
+                <List.Dropdown.Item
+                  title="OpenCode"
+                  value="opencode"
+                  icon={sourceIcon("opencode")}
+                />
               </List.Dropdown.Section>
             </>
           ) : null}
@@ -542,7 +613,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
       ) : entries.length === 0 ? (
         <List.EmptyView
           title="No Matching Threads"
-          description="Change the filter or start a session in Codex or Claude Code."
+          description="Change the filter or start a session in Codex, Claude Code, or OpenCode."
           icon={Icon.Message}
         />
       ) : (

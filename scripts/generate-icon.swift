@@ -5,7 +5,7 @@ import Foundation
 
 private let canvasSize = NSSize(width: 512, height: 512)
 private let badgeRect = NSRect(x: 32, y: 32, width: 448, height: 448)
-private let glyphRect = NSRect(x: 46, y: 46, width: 420, height: 420)
+private let glyphRect = NSRect(x: 66, y: 66, width: 380, height: 380)
 
 private func color(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
   NSColor(

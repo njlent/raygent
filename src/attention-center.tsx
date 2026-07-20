@@ -27,6 +27,8 @@ import { presentStatus, threadTitle } from "./codex/presentation";
 import type { CodexThread, Preferences, ThreadStatus } from "./codex/types";
 import { loadClaudeThreads } from "./claude/history";
 import type { ClaudeThread } from "./claude/types";
+import { loadOpenCodeThreads } from "./opencode/history";
+import type { OpenCodeThread } from "./opencode/types";
 import { projectName } from "./agents/platform";
 
 const STATUS_STORAGE_KEY = "attention-center-statuses-v1";
@@ -111,6 +113,7 @@ export default function AttentionCenterCommand() {
   const [clients, setClients] = useState<ControllerClients>();
   const [codexThreads, setCodexThreads] = useState<CodexThread[]>([]);
   const [claudeThreads, setClaudeThreads] = useState<ClaudeThread[]>([]);
+  const [openCodeThreads, setOpenCodeThreads] = useState<OpenCodeThread[]>([]);
   const [desktopStatuses, setDesktopStatuses] = useState<Record<string, ThreadStatus>>({});
   const [recentActivity, setRecentActivity] = useState<RecentActivity>({});
   const [recentLoaded, setRecentLoaded] = useState(false);
@@ -149,14 +152,18 @@ export default function AttentionCenterCommand() {
       .catch((cause) => {
         if (!active) return;
         setConnectionError(`Codex: ${cause instanceof Error ? cause.message : String(cause)}`);
-        void loadClaudeThreads(Number(preferences.threadLimit || 50))
-          .then((threads) => {
+        void Promise.allSettled([
+          loadClaudeThreads(Number(preferences.threadLimit || 50)).then((threads) => {
             if (active) setClaudeThreads(threads);
-          })
-          .catch(() => undefined)
-          .finally(() => {
-            if (active) setIsLoading(false);
-          });
+          }),
+          loadOpenCodeThreads(Number(preferences.threadLimit || 50), false, preferences).then(
+            (threads) => {
+              if (active) setOpenCodeThreads(threads);
+            },
+          ),
+        ]).finally(() => {
+          if (active) setIsLoading(false);
+        });
       });
 
     return () => {
@@ -260,7 +267,7 @@ export default function AttentionCenterCommand() {
       if (refreshing) return;
       refreshing = true;
       try {
-        const [codexResult, claudeResult] = await Promise.allSettled([
+        const [codexResult, claudeResult, openCodeResult] = await Promise.allSettled([
           clients.appServer.listThreads(
             Number(preferences.threadLimit || 50),
             false,
@@ -268,6 +275,7 @@ export default function AttentionCenterCommand() {
             false,
           ),
           loadClaudeThreads(Number(preferences.threadLimit || 50)),
+          loadOpenCodeThreads(Number(preferences.threadLimit || 50), false, preferences),
         ]);
         if (!active) return;
         if (codexResult.status === "fulfilled") {
@@ -275,9 +283,13 @@ export default function AttentionCenterCommand() {
           await probeDesktopThreads(codexResult.value);
         }
         if (claudeResult.status === "fulfilled") setClaudeThreads(claudeResult.value);
+        if (openCodeResult.status === "fulfilled") setOpenCodeThreads(openCodeResult.value);
         const failures = [
           codexResult.status === "rejected" ? `Codex: ${String(codexResult.reason)}` : null,
           claudeResult.status === "rejected" ? `Claude: ${String(claudeResult.reason)}` : null,
+          openCodeResult.status === "rejected"
+            ? `OpenCode: ${String(openCodeResult.reason)}`
+            : null,
         ].filter(Boolean);
         setError(failures.length ? failures.join(" · ") : undefined);
       } catch (cause) {
@@ -317,8 +329,17 @@ export default function AttentionCenterCommand() {
           status: thread.status,
           updatedAt: thread.updatedAt,
         })),
+        ...openCodeThreads.map((thread) => ({
+          key: `opencode:${thread.id}`,
+          id: thread.id,
+          title: thread.title,
+          cwd: thread.cwd,
+          source: "opencode" as const,
+          status: thread.status,
+          updatedAt: thread.updatedAt,
+        })),
       ]),
-    [claudeThreads, codexThreads, desktopStatuses],
+    [claudeThreads, codexThreads, desktopStatuses, openCodeThreads],
   );
 
   useEffect(() => {

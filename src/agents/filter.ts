@@ -13,7 +13,12 @@ export function matchesThreadFilter(
   if (filter === "attention")
     return entry.status.type === "active" && entry.status.activeFlags.length > 0;
   if (filter === "idle") return entry.status.type !== "active";
-  if (filter === "codex-app" || filter === "codex-cli" || filter === "claude-code")
+  if (
+    filter === "codex-app" ||
+    filter === "codex-cli" ||
+    filter === "claude-code" ||
+    filter === "opencode"
+  )
     return entry.source === filter;
   if (filter.startsWith("project:")) return entry.cwd === filter.slice("project:".length);
   return true;
