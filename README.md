@@ -9,11 +9,12 @@
  <img src="https://custom-icon-badges.demolab.com/badge/Codex-1a66ac?logo=openai"/> 
  <img src="https://img.shields.io/badge/Claude_Code-D97757?logo=claude&logoColor=fff"/> 
  <img src="https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=F0F0F0"/>
+ <img src="https://img.shields.io/badge/Windows-0078D4?logo=windows&logoColor=fff"/>
 
 </div>
 <br/>
 
-Native macOS Raycast control surface for Codex App, Codex CLI, and Claude Code CLI.
+Native Raycast control surface for Codex App, Codex CLI, and Claude Code CLI on macOS and Windows.
 
 raygent keeps the fast, keyboard-first shape of Raycast while exposing current and past coding-agent threads, live state, messages, file totals, replies, and native handoff.
 
@@ -30,12 +31,12 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 - Identify every unified-list source using the far-right Codex or Claude icon; Codex always uses the Codex mark.
 - See live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states with distinct icons and colors that remain stable when selection moves to another row.
 - Open a thread inside Raycast as a newest-first chat feed that updates live without moving your selection.
-- Reply from the chat search field with Return, or open the multiline composer with Command-Return.
+- Reply from the chat search field with Return, or open the multiline composer from the Action Panel.
 - Keep tool activity out of the conversation while retaining a lazy, memory-bounded hidden activity summary.
 - See Codex-style file totals with files changed, additions, and deletions in the information pane.
 - Send a new message to an idle thread or steer a running turn.
 - Stop the current turn.
-- Open any thread with Return, then review commands, reasons, permission details, and normal thread metadata in its visible approval row before approving; `Command-Shift-A` remains available as an optional shortcut.
+- Open any thread with Return, then review commands, reasons, permission details, and normal thread metadata in its visible approval row before approving; `Command-Shift-A` on macOS and `Control-Shift-A` on Windows remain available as optional shortcuts.
 - Answer Codex user-input questions.
 - Monitor every working or attention-blocked task from the fast-refreshing, project-grouped menu-bar Attention Center with written state/source labels and state icons, optionally retain the last 3–10 active tasks, and open any item directly inside raygent.
 - Inspect command output, tool inputs, reasoning summaries, changed files, and Codex diffs.
@@ -45,18 +46,18 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 - Run **raygent Diagnostics** to verify executables, history, app-server, and desktop IPC health.
 - Open the same thread in the Codex desktop app with `codex://threads/{id}`.
 - Fall back to the Codex app-server for history and threads not currently owned by the desktop app.
-- Resume Codex CLI and Claude Code sessions in Terminal.
+- Resume Codex CLI and Claude Code sessions in Terminal on macOS or Windows Terminal/PowerShell on Windows.
 - Send prompts to idle Claude Code sessions from Raycast using its persisted session ID.
 
 ## Requirements
 
-- macOS
+- macOS or Windows
 - [Raycast](https://www.raycast.com/) with extension development enabled
-- The current Codex desktop app at `/Applications/ChatGPT.app`, or a compatible `codex` CLI
+- The current Codex desktop app, or a compatible `codex` CLI
 - Claude Code for Claude session replies and Terminal resume; history browsing works from `~/.claude/projects`
 - Node.js 22.22.2 or newer for development
 
-Windows is intentionally excluded from the v1 manifest. Its transport and sandbox behavior can be added after the macOS experience is finished.
+The Attention Center menu-bar extra is available on macOS. Raycast does not currently expose menu-bar commands on Windows; the main **raygent** command still groups tasks needing attention at the top of the list.
 
 ## Install for development
 
@@ -65,19 +66,19 @@ npm install
 npm run dev
 ```
 
-Open Raycast and run **raygent**. `npm run dev` imports all four commands and keeps them hot-reloaded.
+Open Raycast and run **raygent**. `npm run dev` imports the commands and keeps them hot-reloaded.
 
 If Codex is installed somewhere unusual, set **Codex Executable** in Raycast → Extensions → raygent. The default lookup order is:
 
 1. Configured preference
-2. `/Applications/ChatGPT.app/Contents/Resources/codex`
-3. Common Homebrew and system CLI locations
+2. On macOS, the Codex desktop runtime, followed by common CLI locations and `PATH`
+3. On Windows, the standalone/npm CLI, followed by the Codex desktop runtime and `PATH`; both use the same Codex history
 
 Claude Code lookup order:
 
 1. Configured **Claude Code Executable** preference
-2. `~/.local/bin/claude`
-3. Common Homebrew and system CLI locations
+2. `~/.local/bin/claude` (`claude.exe` on Windows)
+3. The npm global bin directory and `PATH`, plus common Homebrew locations on macOS
 
 Claude history and Terminal resume honor `CLAUDE_CONFIG_DIR` when set.
 
@@ -86,10 +87,10 @@ Claude history and Terminal resume honor `CLAUDE_CONFIG_DIR` when set.
 raygent uses three local transports:
 
 - **Codex app-server JSON-RPC** provides typed thread listing, persisted history, idle-thread resume, and a message/turn protocol.
-- **Codex desktop IPC** attaches as a follower to threads currently owned by the desktop app. It receives snapshots and patches, then routes steering, interruption, approvals, and user input back to the owner.
+- **Codex desktop IPC** attaches as a follower to threads currently owned by the desktop app. It receives snapshots and patches, then routes steering, interruption, approvals, and user input back to the owner through a user-owned Unix socket on macOS or a local named pipe on Windows.
 - **Claude Code JSONL history** provides local session discovery, titles, chat messages, models, hidden tool activity, and Edit/Write file totals. An incremental cache and recursive file watcher avoid rescanning unchanged histories. Idle sessions resume through the installed Claude Code CLI.
 
-The desktop IPC bridge is deliberately isolated in [`src/codex/desktop-ipc-client.ts`](src/codex/desktop-ipc-client.ts). It verifies that the local Unix socket belongs to the current user. No account tokens or credentials are read, stored, or forwarded.
+The desktop IPC bridge is deliberately isolated in [`src/codex/desktop-ipc-client.ts`](src/codex/desktop-ipc-client.ts). It verifies Unix-socket ownership on macOS and connects to Codex's OS-protected local named pipe on Windows. No account tokens or credentials are read, stored, or forwarded.
 
 The app-server API is currently marked experimental by Codex, and the desktop follower protocol is not a public compatibility contract. A Codex app update may require a small protocol-version update in `METHOD_VERSIONS`.
 
@@ -105,7 +106,8 @@ npm run build
 
 ## Current limits
 
-- Local macOS threads only; remote hosts and Windows are later work.
+- Local threads only; remote hosts are not supported.
+- The menu-bar Attention Center is macOS-only because Raycast menu-bar commands are unavailable on Windows; attention grouping remains available in the main list.
 - Codex receives local images and file mentions natively. Claude Code receives selected local paths as explicit task context.
 - Claude Code sessions active in another terminal are read-only in Raycast to avoid concurrent writers; resume them in Terminal to interact.
 - New Claude tasks default to `acceptEdits`; the new-task form can select any permission mode exposed by the installed CLI. Resume in Terminal for interactive approval flows.

@@ -58,6 +58,8 @@ import {
   type RepositoryContext,
 } from "./agents/repository";
 import { approvalDetails, type ApprovalDetails } from "./codex/approval";
+import { APPROVE_ONCE_SHORTCUT, APPROVE_SESSION_SHORTCUT } from "./agents/shortcuts";
+import { isWindows } from "./agents/platform";
 
 function CodexActivityInspector(props: { thread: CodexThread; live?: LiveThread }) {
   const markdown = useMemo(
@@ -424,13 +426,13 @@ export function ThreadDetail(props: {
               <Action
                 title="Approve Once"
                 icon={Icon.CheckCircle}
-                shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
+                shortcut={APPROVE_ONCE_SHORTCUT}
                 onAction={() => answerDesktopApproval(request, "accept")}
               />
               <Action
                 title="Approve for Session"
                 icon={Icon.Shield}
-                shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
+                shortcut={APPROVE_SESSION_SHORTCUT}
                 onAction={() => answerDesktopApproval(request, "acceptForSession")}
               />
               <Action
@@ -445,13 +447,13 @@ export function ThreadDetail(props: {
               <Action
                 title="Allow for Turn"
                 icon={Icon.CheckCircle}
-                shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
+                shortcut={APPROVE_ONCE_SHORTCUT}
                 onAction={() => answerDesktopPermissions(request, "turn")}
               />
               <Action
                 title="Allow for Session"
                 icon={Icon.Shield}
-                shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
+                shortcut={APPROVE_SESSION_SHORTCUT}
                 onAction={() => answerDesktopPermissions(request, "session")}
               />
               <Action
@@ -489,13 +491,13 @@ export function ThreadDetail(props: {
                 <Action
                   title="Approve Once"
                   icon={Icon.CheckCircle}
-                  shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
+                  shortcut={APPROVE_ONCE_SHORTCUT}
                   onAction={() => answerAppApproval(request, "accept")}
                 />
                 <Action
                   title="Approve for Session"
                   icon={Icon.Shield}
-                  shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
+                  shortcut={APPROVE_SESSION_SHORTCUT}
                   onAction={() => answerAppApproval(request, "acceptForSession")}
                 />
                 <Action
@@ -533,13 +535,13 @@ export function ThreadDetail(props: {
                 <Action
                   title="Allow for Turn"
                   icon={Icon.CheckCircle}
-                  shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
+                  shortcut={APPROVE_ONCE_SHORTCUT}
                   onAction={() => answerAppPermissions(request, "turn")}
                 />
                 <Action
                   title="Allow for Session"
                   icon={Icon.Shield}
-                  shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
+                  shortcut={APPROVE_SESSION_SHORTCUT}
                   onAction={() => answerAppPermissions(request, "session")}
                 />
                 <Action
@@ -586,7 +588,10 @@ export function ThreadDetail(props: {
               }
             />
           ) : null}
-          <Action.ShowInFinder title="Show Project in Finder" path={thread.cwd} />
+          <Action.ShowInFinder
+            title={isWindows ? "Show Project in File Explorer" : "Show Project in Finder"}
+            path={thread.cwd}
+          />
           {repository?.remoteUrl ? (
             <Action
               title="Open Repository Remote"

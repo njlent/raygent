@@ -22,6 +22,7 @@ import type {
   Preferences,
 } from "./codex/types";
 import { discoverClaudeCapabilities, runClaudeNewTask } from "./claude/runner";
+import { isWindows } from "./agents/platform";
 
 const DEFAULT_VALUE = "__harness_default__";
 const EMPTY_CAPABILITIES: HarnessCapabilities = { models: [], permissions: [], efforts: [] };
@@ -293,7 +294,7 @@ export function NewTaskForm(props: {
         text={
           capabilityError
             ? `Could not load harness options: ${capabilityError}`
-            : `Loaded live from ${source === "codex-app" ? "the bundled Codex App" : source === "codex-cli" ? "the configured Codex CLI" : "the installed Claude Code CLI"}. Refresh with Command-R.`
+            : `Loaded live from ${source === "codex-app" ? (isWindows ? "the Windows Codex runtime" : "the bundled Codex App") : source === "codex-cli" ? "the configured Codex CLI" : "the installed Claude Code CLI"}. Use the Refresh action to reload.`
         }
       />
       <Form.Description text="Codex receives native local-image and file mentions. Claude receives local paths as task context." />

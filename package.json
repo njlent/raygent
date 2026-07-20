@@ -6,7 +6,8 @@
   "icon": "icon_prism-big.png",
   "author": "njlent",
   "platforms": [
-    "macOS"
+    "macOS",
+    "Windows"
   ],
   "categories": [
     "Developer Tools",
@@ -77,10 +78,10 @@
     {
       "name": "codexExecutable",
       "title": "Codex Executable",
-      "description": "Optional path to a Codex CLI binary. The desktop app bundle is detected automatically.",
+      "description": "Optional Codex command or executable path. Common CLI and desktop runtime locations are detected automatically.",
       "type": "textfield",
       "required": false,
-      "placeholder": "/Applications/ChatGPT.app/Contents/Resources/codex"
+      "placeholder": "codex or a full executable path"
     },
     {
       "name": "claudeExecutable",
@@ -88,7 +89,7 @@
       "description": "Optional path to the Claude Code binary. Common install locations are detected automatically.",
       "type": "textfield",
       "required": false,
-      "placeholder": "~/.local/bin/claude"
+      "placeholder": "claude or a full executable path"
     },
     {
       "name": "threadLimit",

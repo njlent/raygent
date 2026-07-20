@@ -1,19 +1,18 @@
-import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { watch, type Dirent, type FSWatcher } from "node:fs";
 import { open as openFile, readFile, readdir, stat } from "node:fs/promises";
 
 import type { ClaudeFileChange, ClaudeHistoryRecord, ClaudeMessage, ClaudeThread } from "./types";
+import { execExecutable, expandHome, isWindows } from "../agents/platform";
 
-const execFileAsync = promisify(execFile);
 const CLAUDE_ROOT = process.env.CLAUDE_CONFIG_DIR
-  ? resolve(process.env.CLAUDE_CONFIG_DIR.replace(/^~(?=\/|$)/, homedir()))
+  ? resolve(expandHome(process.env.CLAUDE_CONFIG_DIR))
   : join(homedir(), ".claude");
 const CLAUDE_PROJECTS = join(CLAUDE_ROOT, "projects");
 const CLAUDE_SESSIONS = join(CLAUDE_ROOT, "sessions");
 const MAX_HISTORY_BYTES = 8 * 1_024 * 1_024;
+const MAX_INITIAL_HISTORY_BYTES = 512 * 1_024;
 const MAX_HISTORY_RECORDS = 5_000;
 const MAX_MESSAGES = 200;
 const MAX_MESSAGE_CHARS = 20_000;
@@ -187,6 +186,7 @@ export function parseClaudeHistory(
   filePath: string,
   modifiedAt: number,
   active = false,
+  initialCwd?: string,
 ): ClaudeThread {
   records = currentBranch(records);
   const id = records.find((record) => record.sessionId)?.sessionId ?? basename(filePath, ".jsonl");
@@ -196,6 +196,7 @@ export function parseClaudeHistory(
   const pendingFileChanges = new Map<string, ClaudeFileChange>();
   let currentTurnId = `${id}:initial`;
   let cwd = "";
+  let resumeCwd = initialCwd ?? "";
   let title = "";
   let customTitle = "";
   let preview = "";
@@ -209,7 +210,10 @@ export function parseClaudeHistory(
       createdAt = Math.min(createdAt, time);
       updatedAt = Math.max(updatedAt, time);
     }
-    if (record.cwd) cwd = record.cwd;
+    if (record.cwd) {
+      if (!resumeCwd) resumeCwd = record.cwd;
+      cwd = record.cwd;
+    }
     if (record.aiTitle) title = record.aiTitle.trim();
     if (record.customTitle) customTitle = record.customTitle.trim();
     if (record.message?.model) model = record.message.model;
@@ -297,6 +301,7 @@ export function parseClaudeHistory(
     title: customTitle || title || fallbackTitle,
     preview,
     cwd: cwd || homedir(),
+    resumeCwd: resumeCwd || cwd || homedir(),
     createdAt,
     updatedAt,
     status:
@@ -400,7 +405,7 @@ async function liveClaudeSessionIds(): Promise<Set<string>> {
             await readFile(join(CLAUDE_SESSIONS, name), "utf8"),
           ) as ClaudeSession;
           if (!session.pid || !session.sessionId) return;
-          if (!session.procStart) {
+          if (!session.procStart || isWindows) {
             try {
               process.kill(session.pid, 0);
               active.add(session.sessionId);
@@ -409,7 +414,7 @@ async function liveClaudeSessionIds(): Promise<Set<string>> {
             }
             return;
           }
-          const { stdout } = await execFileAsync("/bin/ps", [
+          const { stdout } = await execExecutable("/bin/ps", [
             "-p",
             String(session.pid),
             "-o",
@@ -452,6 +457,26 @@ async function readRecentRecords(filePath: string, size: number): Promise<Claude
   }
 }
 
+async function readInitialCwd(filePath: string, size: number): Promise<string | undefined> {
+  const length = Math.min(size, MAX_INITIAL_HISTORY_BYTES);
+  const handle = await openFile(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, 0);
+    for (const line of buffer.toString("utf8").split("\n")) {
+      try {
+        const cwd = (JSON.parse(line) as ClaudeHistoryRecord).cwd;
+        if (cwd) return cwd;
+      } catch {
+        // The final buffered line may be partial; keep scanning earlier records.
+      }
+    }
+    return undefined;
+  } finally {
+    await handle.close();
+  }
+}
+
 async function parseFile(filePath: string, activeIds: Set<string>): Promise<ClaudeThread> {
   const info = await stat(filePath);
   const cached = cache.get(filePath);
@@ -464,9 +489,18 @@ async function parseFile(filePath: string, activeIds: Set<string>): Promise<Clau
           : { type: "idle" },
     };
   }
-  const records = await readRecentRecords(filePath, info.size);
+  const [records, initialCwd] = await Promise.all([
+    readRecentRecords(filePath, info.size),
+    readInitialCwd(filePath, info.size),
+  ]);
   const id = records.find((record) => record.sessionId)?.sessionId ?? basename(filePath, ".jsonl");
-  const thread = parseClaudeHistory(records, filePath, info.mtimeMs / 1_000, activeIds.has(id));
+  const thread = parseClaudeHistory(
+    records,
+    filePath,
+    info.mtimeMs / 1_000,
+    activeIds.has(id),
+    initialCwd,
+  );
   cache.set(filePath, { mtimeMs: info.mtimeMs, size: info.size, thread });
   return thread;
 }

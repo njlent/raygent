@@ -1,5 +1,6 @@
 import type { ThreadStatus } from "../codex/types";
 import { effectiveDesktopListStatus } from "../codex/desktop-ipc-client";
+import { projectName } from "./platform";
 
 export type AttentionActivityEntry = {
   key: string;
@@ -71,8 +72,8 @@ export function groupAttentionEntriesByProject<T extends { cwd: string }>(
     return result;
   }, new Map<string, T[]>());
   return [...groups.entries()].sort(([left], [right]) => {
-    const leftName = left.split("/").filter(Boolean).at(-1) ?? left;
-    const rightName = right.split("/").filter(Boolean).at(-1) ?? right;
+    const leftName = projectName(left);
+    const rightName = projectName(right);
     return leftName.localeCompare(rightName) || left.localeCompare(right);
   });
 }
