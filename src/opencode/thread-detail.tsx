@@ -15,7 +15,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Preferences } from "../codex/types";
 import { PromptForm } from "../prompt-form";
-import { loadOpenCodeThread, openCodeFileStats, renderOpenCodeActivity } from "./history";
+import {
+  loadOpenCodeThread,
+  openCodeFileStats,
+  renderOpenCodeActivity,
+  sameOpenCodeThreadSnapshot,
+} from "./history";
 import {
   getOpenCodeRun,
   openOpenCodeApp,
@@ -93,7 +98,8 @@ export function OpenCodeThreadDetail(props: {
 
   const refresh = useCallback(async () => {
     try {
-      setThread(await loadOpenCodeThread(thread.id, props.preferences));
+      const next = await loadOpenCodeThread(thread.id, props.preferences);
+      setThread((current) => (sameOpenCodeThreadSnapshot(current, next) ? current : next));
       setLoadError(undefined);
     } catch (cause) {
       setLoadError(cause instanceof Error ? cause.message : String(cause));
@@ -104,12 +110,15 @@ export function OpenCodeThreadDetail(props: {
 
   useEffect(() => {
     void refresh();
-    const timer = setInterval(() => {
-      runRef.current = getOpenCodeRun(thread.id);
-      void refresh();
-    }, 1_500);
+    const timer = setInterval(
+      () => {
+        runRef.current = getOpenCodeRun(thread.id);
+        void refresh();
+      },
+      thread.status.type === "active" ? 1_500 : 5_000,
+    );
     return () => clearInterval(timer);
-  }, [refresh, thread.id]);
+  }, [refresh, thread.id, thread.status.type]);
 
   useEffect(() => {
     let active = true;

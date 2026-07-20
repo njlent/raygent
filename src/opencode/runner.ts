@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, dirname, join, win32 } from "node:path";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { stat } from "node:fs/promises";
 
@@ -14,11 +15,32 @@ import {
 } from "../agents/platform";
 import type { OpenCodeThread } from "./types";
 
+function windowsNpmNativeOpenCode(npmBinDirectory: string): string {
+  return win32.join(npmBinDirectory, "node_modules", "opencode-ai", "bin", "opencode.exe");
+}
+
+export function resolveWindowsNpmOpenCode(
+  executable: string,
+  fileExists: (path: string) => boolean = existsSync,
+): string {
+  if (!["opencode.cmd", "opencode.ps1"].includes(basename(executable).toLowerCase())) {
+    return executable;
+  }
+  const nativeExecutable = windowsNpmNativeOpenCode(dirname(executable));
+  return fileExists(nativeExecutable) ? nativeExecutable : executable;
+}
+
+const WINDOWS_NPM_NATIVE_OPEN_CODE =
+  isWindows && process.env.APPDATA
+    ? windowsNpmNativeOpenCode(join(process.env.APPDATA, "npm"))
+    : undefined;
+
 const OPEN_CODE_CANDIDATES = [
   join(homedir(), ".opencode", "bin", isWindows ? "opencode.exe" : "opencode"),
   join(homedir(), ".local", "bin", isWindows ? "opencode.exe" : "opencode"),
   ...(isWindows
     ? [
+        WINDOWS_NPM_NATIVE_OPEN_CODE,
         process.env.APPDATA ? join(process.env.APPDATA, "npm", "opencode.cmd") : undefined,
         join(homedir(), "scoop", "shims", "opencode.exe"),
         process.env.ChocolateyInstall
@@ -48,7 +70,7 @@ export async function findOpenCodeExecutable(preferred?: string): Promise<string
     candidates: OPEN_CODE_CANDIDATES,
     commands: ["opencode"],
   });
-  if (executable) return executable;
+  if (executable) return isWindows ? resolveWindowsNpmOpenCode(executable) : executable;
   throw new Error(
     "OpenCode executable not found. Install OpenCode or set its path in raygent preferences.",
   );

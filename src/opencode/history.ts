@@ -220,8 +220,50 @@ export function parseOpenCodeExport(exported: OpenCodeExport, active = false): O
   };
 }
 
-function parseRows(stdout: string): OpenCodeSessionRow[] {
-  const rows = JSON.parse(stdout) as Array<Record<string, unknown>>;
+export function sameOpenCodeThreadSnapshot(current: OpenCodeThread, next: OpenCodeThread): boolean {
+  return (
+    current.id === next.id &&
+    current.updatedAt === next.updatedAt &&
+    current.status.type === next.status.type &&
+    (current.status.type !== "active" ||
+      (next.status.type === "active" &&
+        current.status.activeFlags.join("\0") === next.status.activeFlags.join("\0"))) &&
+    current.messages.length === next.messages.length &&
+    current.activities.length === next.activities.length &&
+    current.fileChanges.length === next.fileChanges.length
+  );
+}
+
+export function parseOpenCodeJson<T>(stdout: string, operation: string): T {
+  const normalized = stdout.replace(/^\uFEFF/, "").trim();
+  if (!normalized) throw new Error(`OpenCode ${operation} returned no JSON output.`);
+  try {
+    return JSON.parse(normalized) as T;
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`OpenCode ${operation} returned invalid JSON: ${detail}`);
+  }
+}
+
+async function execOpenCodeJson<T>(
+  executable: string,
+  args: string[],
+  operation: string,
+  options: { timeout: number; maxBuffer: number },
+): Promise<T> {
+  let failure: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { stdout } = await execExecutable(executable, args, options);
+    try {
+      return parseOpenCodeJson<T>(stdout, operation);
+    } catch (cause) {
+      failure = cause;
+    }
+  }
+  throw failure;
+}
+
+function parseRows(rows: Array<Record<string, unknown>>): OpenCodeSessionRow[] {
   return rows.flatMap((row) => {
     if (typeof row.value !== "string") return [row as OpenCodeSessionRow];
     try {
@@ -241,11 +283,16 @@ export async function loadOpenCodeThreads(
   const safeLimit = Math.max(1, Math.min(1_000, Math.trunc(limit) || 50));
   const parentFilter = includeSubagents ? "" : "AND parent_id IS NULL";
   const query = `SELECT json_object('id',id,'directory',directory,'title',title,'created',time_created,'updated',time_updated,'archived',time_archived,'parentID',parent_id,'agent',agent,'model',model,'active',EXISTS(SELECT 1 FROM message WHERE message.session_id=session.id AND json_extract(message.data,'$.role')='assistant' AND json_extract(message.data,'$.time.completed') IS NULL AND json_extract(message.data,'$.finish') IS NULL AND message.time_created=(SELECT MAX(latest.time_created) FROM message AS latest WHERE latest.session_id=session.id AND json_extract(latest.data,'$.role')='assistant'))) AS value FROM session WHERE 1=1 ${parentFilter} ORDER BY time_updated DESC LIMIT ${safeLimit}`;
-  const { stdout } = await execExecutable(executable, ["db", query, "--format", "json"], {
-    timeout: 10_000,
-    maxBuffer: 4 * 1_024 * 1_024,
-  });
-  return parseRows(stdout).flatMap((row) => {
+  const rows = await execOpenCodeJson<Array<Record<string, unknown>>>(
+    executable,
+    ["db", query, "--format", "json"],
+    "history query",
+    {
+      timeout: 10_000,
+      maxBuffer: 4 * 1_024 * 1_024,
+    },
+  );
+  return parseRows(rows).flatMap((row) => {
     if (!row.id) return [];
     const createdAt = seconds(row.created) ?? 0;
     const updatedAt = seconds(row.updated) ?? createdAt;
@@ -277,11 +324,16 @@ export async function loadOpenCodeThread(
   preferences: Pick<Preferences, "opencodeExecutable">,
 ): Promise<OpenCodeThread> {
   const executable = await findOpenCodeExecutable(preferences.opencodeExecutable);
-  const { stdout } = await execExecutable(executable, ["export", sessionId], {
-    timeout: 15_000,
-    maxBuffer: 16 * 1_024 * 1_024,
-  });
-  return parseOpenCodeExport(JSON.parse(stdout) as OpenCodeExport, isOpenCodeRunning(sessionId));
+  const exported = await execOpenCodeJson<OpenCodeExport>(
+    executable,
+    ["export", sessionId],
+    "session export",
+    {
+      timeout: 15_000,
+      maxBuffer: 16 * 1_024 * 1_024,
+    },
+  );
+  return parseOpenCodeExport(exported, isOpenCodeRunning(sessionId));
 }
 
 export function openCodeFileStats(thread: OpenCodeThread, turnId: string) {

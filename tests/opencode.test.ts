@@ -3,13 +3,16 @@ import test from "node:test";
 
 import {
   openCodeFileStats,
+  parseOpenCodeJson,
   parseOpenCodeExport,
   renderOpenCodeActivity,
+  sameOpenCodeThreadSnapshot,
 } from "../src/opencode/history";
 import {
   openCodeAppUrl,
   parseOpenCodeModelsVerbose,
   parseOpenCodeStreamLine,
+  resolveWindowsNpmOpenCode,
 } from "../src/opencode/runner";
 import type { OpenCodeExport } from "../src/opencode/types";
 
@@ -101,6 +104,19 @@ test("marks an unfinished OpenCode assistant message active", () => {
   assert.deepEqual(thread.status, { type: "active", activeFlags: [] });
 });
 
+test("keeps unchanged OpenCode thread snapshots stable", () => {
+  const thread = parseOpenCodeExport({
+    info: { id: "ses_stable", time: { created: 1_000, updated: 2_000 } },
+    messages: [],
+  });
+  assert.equal(sameOpenCodeThreadSnapshot(thread, { ...thread }), true);
+  assert.equal(
+    sameOpenCodeThreadSnapshot(thread, { ...thread, status: { type: "active", activeFlags: [] } }),
+    false,
+  );
+  assert.equal(sameOpenCodeThreadSnapshot(thread, { ...thread, updatedAt: 3 }), false);
+});
+
 test("parses OpenCode models, variants, and stream events", () => {
   const capabilities = parseOpenCodeModelsVerbose(`opencode/model-a
 {
@@ -139,4 +155,30 @@ test("builds cross-platform OpenCode desktop deep links", () => {
   assert.equal(url.hostname, "new-session");
   assert.equal(url.searchParams.get("directory"), "C:\\work\\project");
   assert.equal(url.searchParams.get("prompt"), "Fix this");
+});
+
+test("uses the native OpenCode binary behind Windows npm shims", () => {
+  const shim = "C:\\Users\\test\\AppData\\Roaming\\npm\\opencode.cmd";
+  assert.equal(
+    resolveWindowsNpmOpenCode(shim, () => true),
+    "C:\\Users\\test\\AppData\\Roaming\\npm\\node_modules\\opencode-ai\\bin\\opencode.exe",
+  );
+  assert.equal(
+    resolveWindowsNpmOpenCode(shim, () => false),
+    shim,
+  );
+  assert.equal(
+    resolveWindowsNpmOpenCode("C:\\tools\\opencode.exe", () => true),
+    "C:\\tools\\opencode.exe",
+  );
+});
+
+test("parses BOM-prefixed OpenCode JSON and explains incomplete output", () => {
+  assert.deepEqual(parseOpenCodeJson<{ ok: boolean }>('\uFEFF {"ok":true}\n', "test"), {
+    ok: true,
+  });
+  assert.throws(
+    () => parseOpenCodeJson("{", "history query"),
+    /OpenCode history query returned invalid JSON:/,
+  );
 });
