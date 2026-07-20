@@ -9,6 +9,31 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
+async function launchWindowsPowerShell(
+  executable: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const invocation = powershellTerminalInvocation(executable, args);
+  const command = `start "" "${invocation.executable}" ${invocation.args.join(" ")}`;
+  const commandPrompt = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\cmd.exe`;
+  await new Promise<void>((resolve, reject) => {
+    const launcher = spawn(commandPrompt, ["/d", "/s", "/c", command], {
+      cwd,
+      env,
+      stdio: "ignore",
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+    launcher.once("error", reject);
+    launcher.once("exit", (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(`PowerShell launcher exited (${signal ?? code ?? "unknown"})`));
+    });
+  });
+}
+
 export async function openTerminalCommand(
   executable: string,
   args: string[],
@@ -16,35 +41,8 @@ export async function openTerminalCommand(
   environment: Record<string, string> = {},
 ): Promise<void> {
   if (isWindows) {
-    const invocation = powershellTerminalInvocation(executable, args);
     const childEnvironment = { ...process.env, ...environment };
-    await new Promise<void>((resolve, reject) => {
-      const terminal = spawn("wt.exe", ["-d", cwd, invocation.executable, ...invocation.args], {
-        cwd,
-        env: childEnvironment,
-        detached: true,
-        stdio: "ignore",
-        windowsHide: false,
-      });
-      terminal.once("spawn", () => {
-        terminal.unref();
-        resolve();
-      });
-      terminal.once("error", () => {
-        const fallback = spawn(invocation.executable, invocation.args, {
-          cwd,
-          env: childEnvironment,
-          detached: true,
-          stdio: "ignore",
-          windowsHide: false,
-        });
-        fallback.once("spawn", () => {
-          fallback.unref();
-          resolve();
-        });
-        fallback.once("error", reject);
-      });
-    });
+    await launchWindowsPowerShell(executable, args, cwd, childEnvironment);
     return;
   }
   const environmentArgs = Object.entries(environment).map(([name, value]) => `${name}=${value}`);

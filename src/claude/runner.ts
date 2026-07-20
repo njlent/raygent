@@ -113,7 +113,7 @@ async function startClaudeRun(
   }
   return launchClaudeRun({
     sessionId: thread.id,
-    cwd: thread.cwd,
+    cwd: thread.resumeCwd ?? thread.cwd,
     prompt,
     preferences,
     resume: true,
@@ -324,7 +324,7 @@ export async function resumeClaudeInTerminal(
   await openTerminalCommand(
     executable,
     ["--resume", thread.id],
-    thread.cwd,
+    thread.resumeCwd ?? thread.cwd,
     configDir ? { CLAUDE_CONFIG_DIR: configDir } : undefined,
   );
 }

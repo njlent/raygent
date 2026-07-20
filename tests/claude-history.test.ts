@@ -19,7 +19,7 @@ test("parses Claude history into newest-first chat with hidden tools", () => {
       type: "assistant",
       sessionId: "session-1",
       uuid: "assistant-1",
-      cwd: "/tmp/project",
+      cwd: "/tmp/project/nested",
       timestamp: "2026-07-18T10:01:00Z",
       message: {
         role: "assistant",
@@ -56,7 +56,8 @@ test("parses Claude history into newest-first chat with hidden tools", () => {
   const thread = parseClaudeHistory(records, "/tmp/session-1.jsonl", 1, true);
 
   assert.equal(thread.title, "Fix the parser");
-  assert.equal(thread.cwd, "/tmp/project");
+  assert.equal(thread.cwd, "/tmp/project/nested");
+  assert.equal(thread.resumeCwd, "/tmp/project");
   assert.equal(thread.model, "claude-test");
   assert.equal(thread.status.type, "active");
   assert.deepEqual(

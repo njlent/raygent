@@ -23,6 +23,7 @@ export type ClaudeThread = {
   title: string;
   preview: string;
   cwd: string;
+  resumeCwd?: string;
   createdAt: number;
   updatedAt: number;
   status: ThreadStatus;
