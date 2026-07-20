@@ -1,10 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { constants, existsSync } from "node:fs";
-import { access } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
-import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { basename, dirname, join } from "node:path";
+import { ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
+
+import {
+  expandHome,
+  findExecutable,
+  isMacOS,
+  isWindows,
+  spawnExecutable,
+  terminateProcess,
+} from "../agents/platform";
 
 import type {
   AppServerMessage,
@@ -38,12 +46,22 @@ type CodexPermissionProfileInfo = {
 };
 
 export const BUNDLED_CODEX = "/Applications/ChatGPT.app/Contents/Resources/codex";
-const CODEX_CANDIDATES = [
-  BUNDLED_CODEX,
-  "/opt/homebrew/bin/codex",
-  "/usr/local/bin/codex",
-  "/usr/bin/codex",
-];
+const WINDOWS_APP_CODEX = process.env.LOCALAPPDATA
+  ? join(process.env.LOCALAPPDATA, "OpenAI", "Codex", "bin", "codex.exe")
+  : undefined;
+const WINDOWS_STANDALONE_CODEX = process.env.LOCALAPPDATA
+  ? join(process.env.LOCALAPPDATA, "Programs", "OpenAI", "Codex", "bin", "codex.exe")
+  : undefined;
+const WINDOWS_NPM_CODEX = process.env.APPDATA
+  ? join(process.env.APPDATA, "npm", "codex.cmd")
+  : undefined;
+const CODEX_CLI_CANDIDATES = isWindows
+  ? [
+      WINDOWS_STANDALONE_CODEX,
+      join(homedir(), ".local", "bin", "codex.exe"),
+      WINDOWS_NPM_CODEX,
+    ].filter((path): path is string => Boolean(path))
+  : ["/opt/homebrew/bin/codex", "/usr/local/bin/codex", "/usr/bin/codex"];
 
 const INTERACTIVE_SOURCES = ["cli", "vscode", "exec", "appServer", "unknown"];
 const SUBAGENT_SOURCES = [
@@ -54,50 +72,63 @@ const SUBAGENT_SOURCES = [
   "subAgentOther",
 ];
 
-function expandHome(path: string): string {
-  if (path === "~") return homedir();
-  if (path.startsWith("~/")) return resolve(homedir(), path.slice(2));
-  return path;
-}
-
 export async function findCodexExecutable(
   preferred?: string,
   includeBundled = true,
 ): Promise<string> {
-  const candidates = [
-    preferred?.trim(),
-    ...(includeBundled
-      ? CODEX_CANDIDATES
-      : CODEX_CANDIDATES.filter((path) => path !== BUNDLED_CODEX)),
-  ]
-    .filter((candidate): candidate is string => Boolean(candidate))
-    .map(expandHome);
-
-  for (const candidate of candidates) {
-    try {
-      await access(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      // Try next well-known location.
-    }
-  }
+  const bundled = isMacOS
+    ? [BUNDLED_CODEX]
+    : isWindows && WINDOWS_APP_CODEX
+      ? [WINDOWS_APP_CODEX]
+      : [];
+  // The Windows desktop runtime is app-managed and may terminate immediately
+  // when launched from Raycast's extension host. Prefer an installed CLI for
+  // the stdio app-server, which reads the same Codex state, and retain the
+  // desktop runtime as a fallback for app-only installations.
+  const candidates = isWindows
+    ? [...CODEX_CLI_CANDIDATES, ...(includeBundled ? bundled : [])]
+    : [...(includeBundled ? bundled : []), ...CODEX_CLI_CANDIDATES];
+  const executable = await findExecutable({
+    preferred,
+    candidates,
+    commands: ["codex"],
+  });
+  if (executable) return executable;
 
   throw new Error(
-    "Codex executable not found. Install the Codex desktop app or set its path in raygent preferences.",
+    "Codex executable not found. Install Codex or set its executable path in raygent preferences.",
   );
+}
+
+export async function findCodexAppExecutable(preferred?: string): Promise<string> {
+  if (isMacOS) {
+    const executable = await findExecutable({ candidates: [BUNDLED_CODEX] });
+    if (executable) return executable;
+    throw new Error("Codex desktop app not found in /Applications.");
+  }
+  if (isWindows) {
+    // Threads started through any Codex app-server share the desktop app's
+    // history. Use the extension-host-safe CLI when available.
+    return findCodexExecutable(preferred);
+  }
+  return findCodexExecutable(preferred);
 }
 
 export class AppServerClient extends EventEmitter {
   private readonly child: ChildProcessWithoutNullStreams;
+  private readonly executable: string;
   private readonly pending = new Map<JsonRpcId, PendingRequest>();
   private stdoutBuffer = "";
+  private stdoutTail = "";
   private stderrTail = "";
   private requestCounter = 0;
+  private initialized = false;
   private disposed = false;
 
-  private constructor(child: ChildProcessWithoutNullStreams) {
+  private constructor(child: ChildProcessWithoutNullStreams, executable: string) {
     super();
     this.child = child;
+    this.executable = executable;
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => this.onStdout(chunk));
@@ -107,10 +138,13 @@ export class AppServerClient extends EventEmitter {
     child.on("error", (error) => this.failAll(error));
     child.on("exit", (code, signal) => {
       if (!this.disposed) {
-        const detail = this.stderrTail.trim();
+        const detail = this.stderrTail.trim() || this.stdoutTail.trim();
+        console.error(
+          `[raygent] Codex app-server exited unexpectedly: executable=${this.executable} code=${String(code)} signal=${String(signal)}${detail ? ` detail=${detail}` : ""}`,
+        );
         this.failAll(
           new Error(
-            `Codex app-server exited (${signal ?? code ?? "unknown"})${detail ? `: ${detail}` : ""}`,
+            `Codex app-server (${this.executable}) exited (${signal ?? code ?? "unknown"})${detail ? `: ${detail}` : ""}`,
           ),
         );
       }
@@ -127,17 +161,52 @@ export class AppServerClient extends EventEmitter {
 
   static async connectExecutable(executable: string): Promise<AppServerClient> {
     const resolvedExecutable = expandHome(executable);
-    await access(resolvedExecutable, constants.X_OK);
-    const child = spawn(resolvedExecutable, ["app-server", "--stdio"], {
-      stdio: ["pipe", "pipe", "pipe"],
+    // Raycast's Windows extension host runs from C:\Windows\System32. Use the
+    // user's home as a neutral app-server directory; each thread still receives
+    // its requested cwd explicitly.
+    const cwd = isWindows ? homedir() : undefined;
+    let launchExecutable = resolvedExecutable;
+    let launchArgs = ["app-server", "--listen", "stdio://"];
+    if (
+      isWindows &&
+      ["codex.cmd", "codex.ps1"].includes(basename(resolvedExecutable).toLowerCase())
+    ) {
+      const codexScript = join(
+        dirname(resolvedExecutable),
+        "node_modules",
+        "@openai",
+        "codex",
+        "bin",
+        "codex.js",
+      );
+      const nodeExecutable = await findExecutable({
+        candidates: [
+          join(process.env.ProgramFiles ?? "C:\\Program Files", "nodejs", "node.exe"),
+          ...(basename(process.execPath).toLowerCase() === "node.exe" ? [process.execPath] : []),
+        ],
+        commands: ["node"],
+      });
+      if (existsSync(codexScript) && nodeExecutable) {
+        launchExecutable = nodeExecutable;
+        launchArgs = [codexScript, ...launchArgs];
+      }
+    }
+    console.info(
+      `[raygent] Starting Codex app-server: ${launchExecutable} ${launchArgs.join(" ")}${cwd ? `; cwd=${cwd}` : ""}`,
+    );
+    const child = spawnExecutable(launchExecutable, launchArgs, {
+      cwd,
       env: process.env,
     });
-    const client = new AppServerClient(child);
+    const client = new AppServerClient(child, resolvedExecutable);
     await client.request("initialize", {
       clientInfo: { name: "raygent", title: "raygent", version: "0.1.0" },
       capabilities: { experimentalApi: true, requestAttestation: false },
     });
+    client.initialized = true;
+    client.stdoutTail = "";
     client.notify("initialized");
+    console.info("[raygent] Codex app-server initialized");
     return client;
   }
 
@@ -299,7 +368,7 @@ export class AppServerClient extends EventEmitter {
     if (this.disposed) return;
     this.disposed = true;
     this.failAll(new Error("Codex app-server closed"));
-    this.child.kill("SIGTERM");
+    terminateProcess(this.child);
     this.removeAllListeners();
   }
 
@@ -308,6 +377,7 @@ export class AppServerClient extends EventEmitter {
   }
 
   private onStdout(chunk: string): void {
+    if (!this.initialized) this.stdoutTail = `${this.stdoutTail}${chunk}`.slice(-4_000);
     this.stdoutBuffer += chunk;
     let newline = this.stdoutBuffer.indexOf("\n");
     while (newline >= 0) {
@@ -378,5 +448,10 @@ export function getAppServer(
 }
 
 export function isDesktopCodexInstalled(): boolean {
-  return existsSync(BUNDLED_CODEX);
+  return existsSync(isWindows && WINDOWS_APP_CODEX ? WINDOWS_APP_CODEX : BUNDLED_CODEX);
+}
+
+export function desktopCodexLocation(): string {
+  if (isWindows) return WINDOWS_APP_CODEX ?? "%LOCALAPPDATA%\\OpenAI\\Codex\\bin\\codex.exe";
+  return "/Applications/ChatGPT.app";
 }

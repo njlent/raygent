@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { exportThreadMarkdown, handoffPrompt } from "../src/agents/export";
+import { projectName } from "../src/agents/platform";
 import { repositoryWebUrl } from "../src/agents/repository";
 import { parseClaudeCapabilities, parseClaudeStreamLine } from "../src/claude/runner";
 import { approvalDetails } from "../src/codex/approval";
@@ -13,6 +14,15 @@ test("builds native Codex image and file context", () => {
     { type: "localImage", path: "/tmp/screen.png" },
     { type: "mention", name: "spec.md", path: "/tmp/spec.md" },
   ]);
+});
+
+test("builds native Codex context from Windows paths", () => {
+  assert.deepEqual(userInput("Review these", ["C:\\work\\screen.PNG", "C:\\work\\spec.md"]), [
+    { type: "text", text: "Review these", text_elements: [] },
+    { type: "localImage", path: "C:\\work\\screen.PNG" },
+    { type: "mention", name: "spec.md", path: "C:\\work\\spec.md" },
+  ]);
+  assert.equal(projectName("C:\\work\\raygent"), "raygent");
 });
 
 test("parses partial and final Claude stream events", () => {

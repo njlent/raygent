@@ -43,7 +43,10 @@ type LightweightThread = {
 };
 
 const MAX_FRAME_SIZE = 256 * 1024 * 1024;
-export const DESKTOP_SOCKET_PATH = join(homedir(), ".codex", "ipc", "ipc.sock");
+export const DESKTOP_SOCKET_PATH =
+  process.platform === "win32"
+    ? "\\\\.\\pipe\\codex-ipc"
+    : join(homedir(), ".codex", "ipc", "ipc.sock");
 
 const METHOD_VERSIONS: Record<string, number> = {
   "thread-stream-state-changed": 11,
@@ -129,10 +132,14 @@ export class DesktopIpcClient extends EventEmitter {
   private disposed = false;
 
   static async connect(): Promise<DesktopIpcClient> {
-    if (process.platform !== "darwin") throw new Error("Codex desktop IPC requires macOS");
-    const file = statSync(DESKTOP_SOCKET_PATH);
-    if (!file.isSocket() || (process.getuid && file.uid !== process.getuid())) {
-      throw new Error("Codex desktop IPC socket failed its ownership check");
+    if (process.platform !== "darwin" && process.platform !== "win32") {
+      throw new Error("Codex desktop follower IPC requires macOS or Windows");
+    }
+    if (process.platform === "darwin") {
+      const file = statSync(DESKTOP_SOCKET_PATH);
+      if (!file.isSocket() || (process.getuid && file.uid !== process.getuid())) {
+        throw new Error("Codex desktop IPC socket failed its ownership check");
+      }
     }
     const client = new DesktopIpcClient();
     await client.open();
@@ -484,6 +491,9 @@ export class DesktopIpcClient extends EventEmitter {
 let sharedDesktopClient: Promise<DesktopIpcClient | null> | null = null;
 
 export function getDesktopIpc(): Promise<DesktopIpcClient | null> {
+  if (process.platform !== "darwin" && process.platform !== "win32") {
+    return Promise.resolve(null);
+  }
   if (!sharedDesktopClient) {
     sharedDesktopClient = DesktopIpcClient.connect().catch(() => {
       sharedDesktopClient = null;

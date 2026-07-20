@@ -1,11 +1,10 @@
 import { Action, ActionPanel, Detail, Icon, getPreferenceValues } from "@raycast/api";
-import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
-import { promisify } from "node:util";
 import { useEffect, useState } from "react";
 
 import {
   AppServerClient,
+  desktopCodexLocation,
   findCodexExecutable,
   isDesktopCodexInstalled,
 } from "./codex/app-server-client";
@@ -13,14 +12,13 @@ import { DESKTOP_SOCKET_PATH, DesktopIpcClient } from "./codex/desktop-ipc-clien
 import type { Preferences } from "./codex/types";
 import { claudeProjectsDir } from "./claude/history";
 import { findClaudeExecutable } from "./claude/runner";
-
-const execFileAsync = promisify(execFile);
+import { execExecutable, isWindows } from "./agents/platform";
 
 type Check = { name: string; ok: boolean; detail: string };
 
 async function executableCheck(name: string, path: string): Promise<Check> {
   try {
-    const { stdout, stderr } = await execFileAsync(path, ["--version"]);
+    const { stdout, stderr } = await execExecutable(path, ["--version"]);
     return { name, ok: true, detail: `${path}\n${(stdout || stderr).trim()}` };
   } catch (cause) {
     return { name, ok: false, detail: cause instanceof Error ? cause.message : String(cause) };
@@ -40,20 +38,37 @@ async function runDiagnostics(preferences: Preferences): Promise<Check[]> {
   checks.push({
     name: "Codex desktop app",
     ok: isDesktopCodexInstalled(),
-    detail: isDesktopCodexInstalled()
-      ? "/Applications/ChatGPT.app"
-      : "Not installed in default location",
+    detail: isDesktopCodexInstalled() ? desktopCodexLocation() : "Not found in default location",
   });
-  try {
-    const info = await stat(DESKTOP_SOCKET_PATH);
-    const owned = !process.getuid || info.uid === process.getuid();
+  if (isWindows) {
     checks.push({
-      name: "Codex desktop IPC socket",
-      ok: info.isSocket() && owned,
-      detail: `${DESKTOP_SOCKET_PATH}\n${info.isSocket() ? "socket" : "not a socket"} · ${owned ? "owned by current user" : "ownership mismatch"}`,
+      name: "Codex desktop IPC endpoint",
+      ok: true,
+      detail: `${DESKTOP_SOCKET_PATH}\nWindows named pipe; access is controlled by the operating system.`,
+    });
+  } else {
+    try {
+      const info = await stat(DESKTOP_SOCKET_PATH);
+      const owned = !process.getuid || info.uid === process.getuid();
+      checks.push({
+        name: "Codex desktop IPC socket",
+        ok: info.isSocket() && owned,
+        detail: `${DESKTOP_SOCKET_PATH}\n${info.isSocket() ? "socket" : "not a socket"} · ${owned ? "owned by current user" : "ownership mismatch"}`,
+      });
+    } catch (cause) {
+      checks.push({ name: "Codex desktop IPC socket", ok: false, detail: String(cause) });
+    }
+  }
+  try {
+    const client = await DesktopIpcClient.connect();
+    client.dispose();
+    checks.push({
+      name: "Codex desktop IPC",
+      ok: true,
+      detail: "Initialize handshake succeeded",
     });
   } catch (cause) {
-    checks.push({ name: "Codex desktop IPC socket", ok: false, detail: String(cause) });
+    checks.push({ name: "Codex desktop IPC", ok: false, detail: String(cause) });
   }
   if (codexPath) {
     try {
@@ -63,13 +78,6 @@ async function runDiagnostics(preferences: Preferences): Promise<Check[]> {
     } catch (cause) {
       checks.push({ name: "Codex app-server", ok: false, detail: String(cause) });
     }
-  }
-  try {
-    const client = await DesktopIpcClient.connect();
-    client.dispose();
-    checks.push({ name: "Codex desktop IPC", ok: true, detail: "Initialize handshake succeeded" });
-  } catch (cause) {
-    checks.push({ name: "Codex desktop IPC", ok: false, detail: String(cause) });
   }
   try {
     claudePath = await findClaudeExecutable(preferences.claudeExecutable);

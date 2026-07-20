@@ -27,6 +27,7 @@ import { presentStatus, threadTitle } from "./codex/presentation";
 import type { CodexThread, Preferences, ThreadStatus } from "./codex/types";
 import { loadClaudeThreads } from "./claude/history";
 import type { ClaudeThread } from "./claude/types";
+import { projectName } from "./agents/platform";
 
 const STATUS_STORAGE_KEY = "attention-center-statuses-v1";
 const RECENT_STORAGE_KEY = "attention-center-recent-v1";
@@ -375,10 +376,7 @@ export default function AttentionCenterCommand() {
     >
       {projectGroups.length ? (
         projectGroups.map(([cwd, projectEntries]) => (
-          <MenuBarExtra.Section
-            key={cwd}
-            title={`${cwd.split("/").filter(Boolean).at(-1) ?? cwd} (${projectEntries.length})`}
-          >
+          <MenuBarExtra.Section key={cwd} title={`${projectName(cwd)} (${projectEntries.length})`}>
             {projectEntries.map(renderEntry)}
           </MenuBarExtra.Section>
         ))

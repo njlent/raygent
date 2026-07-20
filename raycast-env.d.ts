@@ -8,7 +8,7 @@
 /* eslint-disable @typescript-eslint/ban-types */
 
 type ExtensionPreferences = {
-  /** Codex Executable - Optional path to a Codex CLI binary. The desktop app bundle is detected automatically. */
+  /** Codex Executable - Optional Codex command or executable path. Common CLI and desktop runtime locations are detected automatically. */
   "codexExecutable"?: string,
   /** Claude Code Executable - Optional path to the Claude Code binary. Common install locations are detected automatically. */
   "claudeExecutable"?: string,
@@ -25,7 +25,6 @@ type ExtensionPreferences = {
   /** Project Grouping - Group the unified thread list by working directory instead of one timeline. */
   "groupByProject": boolean
 }
-
 /** Preferences accessible in all the extension's commands */
 declare type Preferences = ExtensionPreferences
 

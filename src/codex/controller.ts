@@ -11,12 +11,14 @@ import type {
 } from "./types";
 import {
   AppServerClient,
-  BUNDLED_CODEX,
+  findCodexAppExecutable,
   findCodexExecutable,
   getAppServer,
 } from "./app-server-client";
 import { DesktopIpcClient, getDesktopIpc } from "./desktop-ipc-client";
 import { openTerminalCommand } from "../agents/terminal";
+import { extname } from "node:path";
+import { projectName } from "../agents/platform";
 
 export type ControllerClients = {
   appServer: AppServerClient;
@@ -51,9 +53,9 @@ export function userInput(text: string, attachments: string[]): UserInput[] {
   return [
     { type: "text", text, text_elements: [] },
     ...attachments.map((path): UserInput => {
-      const extension = path.split(".").at(-1)?.toLowerCase() ?? "";
+      const extension = extname(path).slice(1).toLowerCase();
       if (IMAGE_EXTENSIONS.has(extension)) return { type: "localImage", path };
-      return { type: "mention", name: path.split("/").at(-1) || path, path };
+      return { type: "mention", name: projectName(path), path };
     }),
   ];
 }
@@ -89,7 +91,7 @@ async function harnessExecutable(
   source: Extract<NewTaskSource, "codex-app" | "codex-cli">,
   preferences: Pick<Preferences, "codexExecutable">,
 ): Promise<string> {
-  if (source === "codex-app") return BUNDLED_CODEX;
+  if (source === "codex-app") return findCodexAppExecutable(preferences.codexExecutable);
   return findCodexExecutable(preferences.codexExecutable, false);
 }
 

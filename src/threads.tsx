@@ -28,6 +28,8 @@ import { codexThreadSource, sourceIcon, sourceLabel, type AgentSource } from "./
 import { sortNewestFirst } from "./agents/sort";
 import { matchesThreadFilter, type ThreadFilter } from "./agents/filter";
 import { NewTaskForm } from "./new-task-form";
+import { projectName } from "./agents/platform";
+import { APPROVE_ONCE_SHORTCUT, APPROVE_SESSION_SHORTCUT } from "./agents/shortcuts";
 
 export type ThreadScope = "all" | AgentSource;
 
@@ -375,7 +377,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
 
   function renderEntry(entry: Entry) {
     const status = presentStatus(entry.status);
-    const project = entry.cwd.split("/").filter(Boolean).at(-1) ?? entry.cwd;
+    const project = projectName(entry.cwd);
     const sourceAccessory =
       props.scope === "all"
         ? [{ icon: sourceIcon(entry.source), tooltip: sourceLabel(entry.source) }]
@@ -423,13 +425,13 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
                 <Action
                   title="Approve Once"
                   icon={Icon.CheckCircle}
-                  shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
+                  shortcut={APPROVE_ONCE_SHORTCUT}
                   onAction={() => answerApproval("accept")}
                 />
                 <Action
                   title="Approve for Session"
                   icon={Icon.Shield}
-                  shortcut={{ modifiers: ["cmd", "opt"], key: "a" }}
+                  shortcut={APPROVE_SESSION_SHORTCUT}
                   onAction={() => answerApproval("acceptForSession")}
                 />
                 <Action
@@ -516,7 +518,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
               {projects.map((cwd) => (
                 <List.Dropdown.Item
                   key={cwd}
-                  title={cwd.split("/").filter(Boolean).at(-1) ?? cwd}
+                  title={projectName(cwd)}
                   value={`project:${cwd}`}
                   icon={Icon.Folder}
                 />
@@ -567,11 +569,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
           ) : null}
           {preferences.groupByProject ? (
             projectGroups.map(([cwd, projectEntries]) => (
-              <List.Section
-                key={cwd}
-                title={cwd.split("/").filter(Boolean).at(-1) ?? cwd}
-                subtitle={cwd}
-              >
+              <List.Section key={cwd} title={projectName(cwd)} subtitle={cwd}>
                 {projectEntries.map(renderEntry)}
               </List.Section>
             ))

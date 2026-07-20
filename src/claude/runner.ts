@@ -1,42 +1,34 @@
-import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { access } from "node:fs/promises";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
-import { execFile, spawn } from "node:child_process";
+import { join } from "node:path";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { promisify } from "node:util";
 
 import type { HarnessCapabilities, Preferences } from "../codex/types";
 import type { ClaudeThread } from "./types";
 import { openTerminalCommand } from "../agents/terminal";
+import {
+  execExecutable,
+  findExecutable,
+  isWindows,
+  spawnExecutable,
+  terminateProcess,
+} from "../agents/platform";
 import { claudeConfigDir, isClaudeSessionLive, setRaygentClaudeRunning } from "./history";
 
 const CLAUDE_CANDIDATES = [
-  resolve(homedir(), ".local", "bin", "claude"),
-  "/opt/homebrew/bin/claude",
-  "/usr/local/bin/claude",
-];
-const execFileAsync = promisify(execFile);
-
-function expandHome(path: string): string {
-  if (path === "~") return homedir();
-  if (path.startsWith("~/")) return resolve(homedir(), path.slice(2));
-  return path;
-}
+  join(homedir(), ".local", "bin", isWindows ? "claude.exe" : "claude"),
+  ...(isWindows
+    ? [process.env.APPDATA ? join(process.env.APPDATA, "npm", "claude.cmd") : undefined]
+    : ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"]),
+].filter((path): path is string => Boolean(path));
 
 export async function findClaudeExecutable(preferred?: string): Promise<string> {
-  const candidates = [preferred?.trim(), ...CLAUDE_CANDIDATES]
-    .filter((candidate): candidate is string => Boolean(candidate))
-    .map(expandHome);
-  for (const candidate of candidates) {
-    try {
-      await access(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      // Try the next known location.
-    }
-  }
+  const executable = await findExecutable({
+    preferred,
+    candidates: CLAUDE_CANDIDATES,
+    commands: ["claude"],
+  });
+  if (executable) return executable;
   throw new Error(
     "Claude Code executable not found. Install Claude Code or set its path in raygent preferences.",
   );
@@ -173,7 +165,7 @@ async function launchClaudeRun(params: {
   const sessionArgs = params.resume
     ? ["--resume", params.sessionId]
     : ["--session-id", params.sessionId];
-  const child = spawn(
+  const child = spawnExecutable(
     executable,
     [
       ...sessionArgs,
@@ -188,11 +180,7 @@ async function launchClaudeRun(params: {
       ...(params.effort?.trim() ? ["--effort", params.effort.trim()] : []),
       ...(params.name?.trim() ? ["--name", params.name.trim()] : []),
     ],
-    {
-      cwd: params.cwd,
-      env: process.env,
-      stdio: ["pipe", "pipe", "pipe"],
-    },
+    { cwd: params.cwd, env: process.env },
   );
   setRaygentClaudeRunning(params.sessionId, true);
 
@@ -264,7 +252,7 @@ async function launchClaudeRun(params: {
     },
     stop: () => {
       stopped = true;
-      if (child.exitCode === null) child.kill("SIGINT");
+      terminateProcess(child, "SIGINT");
     },
   };
   runs.set(params.sessionId, run);
@@ -320,7 +308,7 @@ export async function discoverClaudeCapabilities(
   preferences: Pick<Preferences, "claudeExecutable">,
 ): Promise<HarnessCapabilities> {
   const executable = await findClaudeExecutable(preferences.claudeExecutable);
-  const { stdout, stderr } = await execFileAsync(executable, ["--help"], {
+  const { stdout, stderr } = await execExecutable(executable, ["--help"], {
     timeout: 10_000,
     maxBuffer: 1_024 * 1_024,
   });

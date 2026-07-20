@@ -1,15 +1,13 @@
-import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { watch, type Dirent, type FSWatcher } from "node:fs";
 import { open as openFile, readFile, readdir, stat } from "node:fs/promises";
 
 import type { ClaudeFileChange, ClaudeHistoryRecord, ClaudeMessage, ClaudeThread } from "./types";
+import { execExecutable, expandHome, isWindows } from "../agents/platform";
 
-const execFileAsync = promisify(execFile);
 const CLAUDE_ROOT = process.env.CLAUDE_CONFIG_DIR
-  ? resolve(process.env.CLAUDE_CONFIG_DIR.replace(/^~(?=\/|$)/, homedir()))
+  ? resolve(expandHome(process.env.CLAUDE_CONFIG_DIR))
   : join(homedir(), ".claude");
 const CLAUDE_PROJECTS = join(CLAUDE_ROOT, "projects");
 const CLAUDE_SESSIONS = join(CLAUDE_ROOT, "sessions");
@@ -400,7 +398,7 @@ async function liveClaudeSessionIds(): Promise<Set<string>> {
             await readFile(join(CLAUDE_SESSIONS, name), "utf8"),
           ) as ClaudeSession;
           if (!session.pid || !session.sessionId) return;
-          if (!session.procStart) {
+          if (!session.procStart || isWindows) {
             try {
               process.kill(session.pid, 0);
               active.add(session.sessionId);
@@ -409,7 +407,7 @@ async function liveClaudeSessionIds(): Promise<Set<string>> {
             }
             return;
           }
-          const { stdout } = await execFileAsync("/bin/ps", [
+          const { stdout } = await execExecutable("/bin/ps", [
             "-p",
             String(session.pid),
             "-o",

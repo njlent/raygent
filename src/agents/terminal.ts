@@ -1,5 +1,7 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
+
+import { isWindows, powershellTerminalInvocation } from "./platform";
 
 const execFileAsync = promisify(execFile);
 
@@ -13,6 +15,38 @@ export async function openTerminalCommand(
   cwd: string,
   environment: Record<string, string> = {},
 ): Promise<void> {
+  if (isWindows) {
+    const invocation = powershellTerminalInvocation(executable, args);
+    const childEnvironment = { ...process.env, ...environment };
+    await new Promise<void>((resolve, reject) => {
+      const terminal = spawn("wt.exe", ["-d", cwd, invocation.executable, ...invocation.args], {
+        cwd,
+        env: childEnvironment,
+        detached: true,
+        stdio: "ignore",
+        windowsHide: false,
+      });
+      terminal.once("spawn", () => {
+        terminal.unref();
+        resolve();
+      });
+      terminal.once("error", () => {
+        const fallback = spawn(invocation.executable, invocation.args, {
+          cwd,
+          env: childEnvironment,
+          detached: true,
+          stdio: "ignore",
+          windowsHide: false,
+        });
+        fallback.once("spawn", () => {
+          fallback.unref();
+          resolve();
+        });
+        fallback.once("error", reject);
+      });
+    });
+    return;
+  }
   const environmentArgs = Object.entries(environment).map(([name, value]) => `${name}=${value}`);
   const invocation = [
     ...(environmentArgs.length ? ["/usr/bin/env", ...environmentArgs] : []),

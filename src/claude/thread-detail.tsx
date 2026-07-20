@@ -22,6 +22,7 @@ import {
   subscribeClaudeHistory,
 } from "./history";
 import { getClaudeRun, resumeClaudeInTerminal, runClaudeTurn, type ClaudeRun } from "./runner";
+import { isWindows } from "../agents/platform";
 import type { ClaudeThread } from "./types";
 import { messagePreview } from "../codex/conversation";
 import { presentStatus } from "../codex/presentation";
@@ -275,7 +276,10 @@ export function ClaudeThreadDetail(props: {
           {repository?.remoteUrl ? (
             <Action.OpenInBrowser title="Open Repository Remote" url={repository.remoteUrl} />
           ) : null}
-          <Action.ShowInFinder title="Show Project in Finder" path={thread.cwd} />
+          <Action.ShowInFinder
+            title={isWindows ? "Show Project in File Explorer" : "Show Project in Finder"}
+            path={thread.cwd}
+          />
           <Action.CopyToClipboard title="Copy Session ID" content={thread.id} />
           <Action.CopyToClipboard
             title="Copy Working Directory"

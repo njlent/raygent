@@ -1,7 +1,4 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import { execExecutable, findExecutable } from "./platform";
 const CACHE_TTL_MS = 5_000;
 
 export type RepositoryContext = {
@@ -15,9 +12,18 @@ export type RepositoryContext = {
 };
 
 const cache = new Map<string, { loadedAt: number; value: RepositoryContext | null }>();
+let gitExecutable: Promise<string> | undefined;
+
+function findGit(): Promise<string> {
+  gitExecutable ??= findExecutable({ commands: ["git"] }).then((path) => {
+    if (!path) throw new Error("Git executable not found");
+    return path;
+  });
+  return gitExecutable;
+}
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync("/usr/bin/git", ["-C", cwd, ...args], {
+  const { stdout } = await execExecutable(await findGit(), ["-C", cwd, ...args], {
     timeout: 5_000,
     maxBuffer: 1_024 * 1_024,
   });

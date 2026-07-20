@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Added Windows support with native Codex desktop named-pipe following, cross-platform executable discovery, process launching, terminal resume, Git inspection, Claude activity detection, paths, shortcuts, and diagnostics.
+- Preferred the standalone Codex CLI for Windows app-server connections and launched npm installs without a shell wrapper inside Raycast's hardened host, while retaining desktop IPC for live app threads and the app-managed runtime as a fallback.
 - Waited for Codex connection and desktop status probes before publishing Attention Center state, with faster foreground and background refreshes.
 - Grouped Attention Center tasks by project while keeping written state/source labels and state icons on each row.
 - Added a system-tinted prism idle icon and outlined working indicator to the Attention Center menu-bar item.
