@@ -55,10 +55,43 @@ const WINDOWS_STANDALONE_CODEX = process.env.LOCALAPPDATA
 const WINDOWS_NPM_CODEX = process.env.APPDATA
   ? join(process.env.APPDATA, "npm", "codex.cmd")
   : undefined;
+const WINDOWS_CODEX_TARGET =
+  process.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+const WINDOWS_CODEX_PACKAGE = process.arch === "arm64" ? "codex-win32-arm64" : "codex-win32-x64";
+
+function windowsNpmNativeCodex(npmBinDirectory: string): string {
+  return join(
+    npmBinDirectory,
+    "node_modules",
+    "@openai",
+    "codex",
+    "node_modules",
+    "@openai",
+    WINDOWS_CODEX_PACKAGE,
+    "vendor",
+    WINDOWS_CODEX_TARGET,
+    "bin",
+    "codex.exe",
+  );
+}
+
+const WINDOWS_NPM_NATIVE_CODEX = process.env.APPDATA
+  ? windowsNpmNativeCodex(join(process.env.APPDATA, "npm"))
+  : undefined;
+
+function nativeWindowsCodex(executable: string): string {
+  if (!isWindows || !["codex.cmd", "codex.ps1"].includes(basename(executable).toLowerCase())) {
+    return executable;
+  }
+  const nativeExecutable = windowsNpmNativeCodex(dirname(executable));
+  return existsSync(nativeExecutable) ? nativeExecutable : executable;
+}
+
 const CODEX_CLI_CANDIDATES = isWindows
   ? [
       WINDOWS_STANDALONE_CODEX,
       join(homedir(), ".local", "bin", "codex.exe"),
+      WINDOWS_NPM_NATIVE_CODEX,
       WINDOWS_NPM_CODEX,
     ].filter((path): path is string => Boolean(path))
   : ["/opt/homebrew/bin/codex", "/usr/local/bin/codex", "/usr/bin/codex"];
@@ -93,7 +126,7 @@ export async function findCodexExecutable(
     candidates,
     commands: ["codex"],
   });
-  if (executable) return executable;
+  if (executable) return nativeWindowsCodex(executable);
 
   throw new Error(
     "Codex executable not found. Install Codex or set its executable path in raygent preferences.",
@@ -165,32 +198,8 @@ export class AppServerClient extends EventEmitter {
     // user's home as a neutral app-server directory; each thread still receives
     // its requested cwd explicitly.
     const cwd = isWindows ? homedir() : undefined;
-    let launchExecutable = resolvedExecutable;
-    let launchArgs = ["app-server", "--listen", "stdio://"];
-    if (
-      isWindows &&
-      ["codex.cmd", "codex.ps1"].includes(basename(resolvedExecutable).toLowerCase())
-    ) {
-      const codexScript = join(
-        dirname(resolvedExecutable),
-        "node_modules",
-        "@openai",
-        "codex",
-        "bin",
-        "codex.js",
-      );
-      const nodeExecutable = await findExecutable({
-        candidates: [
-          join(process.env.ProgramFiles ?? "C:\\Program Files", "nodejs", "node.exe"),
-          ...(basename(process.execPath).toLowerCase() === "node.exe" ? [process.execPath] : []),
-        ],
-        commands: ["node"],
-      });
-      if (existsSync(codexScript) && nodeExecutable) {
-        launchExecutable = nodeExecutable;
-        launchArgs = [codexScript, ...launchArgs];
-      }
-    }
+    const launchExecutable = nativeWindowsCodex(resolvedExecutable);
+    const launchArgs = ["app-server", "--listen", "stdio://"];
     console.info(
       `[raygent] Starting Codex app-server: ${launchExecutable} ${launchArgs.join(" ")}${cwd ? `; cwd=${cwd}` : ""}`,
     );
