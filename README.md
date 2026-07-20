@@ -8,7 +8,7 @@
  <br>
  <img src="https://custom-icon-badges.demolab.com/badge/Codex-1a66ac?logo=openai"/> 
  <img src="https://img.shields.io/badge/Claude_Code-D97757?logo=claude&logoColor=fff"/> 
- <img src="https://img.shields.io/badge/OpenCode-111?logo=codefactor&logoColor=fff"/>
+ <img src="https://img.shields.io/badge/OpenCode-111?logo=opencode&logoColor=fff"/>
  <!--<img src="https://img.shields.io/badge/pi agent-000?logo=pi&logoColor=fff)"/> -->
  <br>
  <img src="https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=F0F0F0"/>
