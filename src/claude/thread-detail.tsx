@@ -52,6 +52,7 @@ function ClaudeActivityInspector(props: { thread: ClaudeThread }) {
 function ClaudeHandoffTarget(props: {
   thread: ClaudeThread;
   repository: RepositoryContext | null | undefined;
+  target: "codex-app" | "opencode-cli";
 }) {
   const prompt = useMemo(
     () =>
@@ -67,7 +68,7 @@ function ClaudeHandoffTarget(props: {
   return (
     <NewTaskForm
       defaults={{
-        source: "codex-app",
+        source: props.target,
         cwd: props.thread.cwd,
         prompt,
         name: `${props.thread.title} handoff`,
@@ -291,7 +292,16 @@ export function ClaudeThreadDetail(props: {
           <Action.Push
             title="Hand off to Codex"
             icon="codex.png"
-            target={<ClaudeHandoffTarget thread={thread} repository={repository} />}
+            target={
+              <ClaudeHandoffTarget thread={thread} repository={repository} target="codex-app" />
+            }
+          />
+          <Action.Push
+            title="Hand off to OpenCode"
+            icon="opencode.png"
+            target={
+              <ClaudeHandoffTarget thread={thread} repository={repository} target="opencode-cli" />
+            }
           />
           {latestAssistant ? (
             <Action.CopyToClipboard

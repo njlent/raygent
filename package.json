@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "raygent",
   "title": "raygent",
-  "description": "View and control Codex and Claude Code threads from Raycast",
+  "description": "View and control Codex, Claude Code, and OpenCode threads from Raycast",
   "icon": "raygent.png",
   "author": "njlent",
   "platforms": [
@@ -49,9 +49,17 @@
       "mode": "view"
     },
     {
+      "name": "opencode",
+      "title": "OpenCode Threads",
+      "subtitle": "Desktop and terminal sessions",
+      "description": "Browse and continue OpenCode App and CLI sessions",
+      "icon": "raygent.png",
+      "mode": "view"
+    },
+    {
       "name": "new-task",
       "title": "New Agent Task",
-      "subtitle": "Codex App, CLI, or Claude",
+      "subtitle": "Codex, Claude, or OpenCode",
       "description": "Start a harness-specific task with live model and permission options",
       "icon": "raygent.png",
       "mode": "view"
@@ -60,7 +68,7 @@
       "name": "diagnostics",
       "title": "raygent Diagnostics",
       "subtitle": "Check local agent connections",
-      "description": "Inspect Codex, Claude Code, history, and IPC health",
+      "description": "Inspect Codex, Claude Code, OpenCode, history, and IPC health",
       "icon": "raygent.png",
       "mode": "view"
     },
@@ -90,6 +98,14 @@
       "type": "textfield",
       "required": false,
       "placeholder": "claude or a full executable path"
+    },
+    {
+      "name": "opencodeExecutable",
+      "title": "OpenCode Executable",
+      "description": "Optional path to the OpenCode CLI. Common macOS and Windows install locations are detected automatically.",
+      "type": "textfield",
+      "required": false,
+      "placeholder": "opencode or a full executable path"
     },
     {
       "name": "threadLimit",

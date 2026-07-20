@@ -130,6 +130,7 @@ export type LiveThread = {
 export type Preferences = {
   codexExecutable?: string;
   claudeExecutable?: string;
+  opencodeExecutable?: string;
   threadLimit: string;
   includeSubagents?: boolean;
   attentionCenter?: boolean;
@@ -149,7 +150,7 @@ export type NewTaskOptions = {
   name?: string;
 };
 
-export type NewTaskSource = "codex-app" | "codex-cli" | "claude";
+export type NewTaskSource = "codex-app" | "codex-cli" | "claude" | "opencode-app" | "opencode-cli";
 
 export type HarnessModelOption = {
   value: string;

@@ -84,6 +84,7 @@ function CodexHandoffTarget(props: {
   surface: Extract<AgentSource, "codex-app" | "codex-cli">;
   messages: ChatMessage[];
   repository: RepositoryContext | null | undefined;
+  target: "claude" | "opencode-cli";
 }) {
   const prompt = useMemo(
     () =>
@@ -99,7 +100,7 @@ function CodexHandoffTarget(props: {
   return (
     <NewTaskForm
       defaults={{
-        source: "claude",
+        source: props.target,
         cwd: props.thread.cwd,
         prompt,
         name: `${threadTitle(props.thread)} handoff`,
@@ -616,6 +617,20 @@ export function ThreadDetail(props: {
                 surface={surface}
                 messages={messages}
                 repository={repository}
+                target="claude"
+              />
+            }
+          />
+          <Action.Push
+            title="Hand off to OpenCode"
+            icon="opencode.png"
+            target={
+              <CodexHandoffTarget
+                thread={thread}
+                surface={surface}
+                messages={messages}
+                repository={repository}
+                target="opencode-cli"
               />
             }
           />

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Resolved Windows npm OpenCode shims to their native executable so background history refreshes no longer flash PowerShell windows, retried transient incomplete history JSON once, and avoided unchanged idle-session rerenders.
+- Added macOS and Windows OpenCode App/CLI support with shared-history discovery, a dedicated command and unified source, app deep links, CLI task creation and resume, streamed replies, interruption, models and variants, attachments, active-state hints, activity and file totals, cross-agent handoff, diagnostics, and native branding.
 - Replaced every Raycast command icon with one native-style indigo Raygent badge and white prism mark.
 - Added Windows support with native Codex desktop named-pipe following, cross-platform executable discovery, process launching, terminal resume, Git inspection, Claude activity detection, paths, shortcuts, and diagnostics.
 - Preferred the standalone Codex CLI for Windows app-server connections and launched npm installs through their native binary without shell or JavaScript launcher windows inside Raycast's hardened host, while retaining desktop IPC for live app threads and the app-managed runtime as a fallback.

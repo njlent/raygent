@@ -12,6 +12,8 @@ type ExtensionPreferences = {
   "codexExecutable"?: string,
   /** Claude Code Executable - Optional path to the Claude Code binary. Common install locations are detected automatically. */
   "claudeExecutable"?: string,
+  /** OpenCode Executable - Optional path to the OpenCode CLI. Common macOS and Windows install locations are detected automatically. */
+  "opencodeExecutable"?: string,
   /** Thread Limit - Maximum number of recent threads loaded into Raycast. */
   "threadLimit": "25" | "50" | "100",
   /** Include Subagents - Show spawned subagent threads in the main list. */
@@ -25,6 +27,7 @@ type ExtensionPreferences = {
   /** Project Grouping - Group the unified thread list by working directory instead of one timeline. */
   "groupByProject": boolean
 }
+
 /** Preferences accessible in all the extension's commands */
 declare type Preferences = ExtensionPreferences
 
@@ -37,6 +40,8 @@ declare namespace Preferences {
   export type CodexCli = ExtensionPreferences & {}
   /** Preferences accessible in the `claude-code` command */
   export type ClaudeCode = ExtensionPreferences & {}
+  /** Preferences accessible in the `opencode` command */
+  export type Opencode = ExtensionPreferences & {}
   /** Preferences accessible in the `new-task` command */
   export type NewTask = ExtensionPreferences & {}
   /** Preferences accessible in the `diagnostics` command */
@@ -54,6 +59,8 @@ declare namespace Arguments {
   export type CodexCli = {}
   /** Arguments passed to the `claude-code` command */
   export type ClaudeCode = {}
+  /** Arguments passed to the `opencode` command */
+  export type Opencode = {}
   /** Arguments passed to the `new-task` command */
   export type NewTask = {}
   /** Arguments passed to the `diagnostics` command */

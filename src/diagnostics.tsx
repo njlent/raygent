@@ -12,6 +12,7 @@ import { DESKTOP_SOCKET_PATH, DesktopIpcClient } from "./codex/desktop-ipc-clien
 import type { Preferences } from "./codex/types";
 import { claudeProjectsDir } from "./claude/history";
 import { findClaudeExecutable } from "./claude/runner";
+import { findOpenCodeApp, findOpenCodeExecutable, openCodeDatabasePath } from "./opencode/runner";
 import { execExecutable, isWindows } from "./agents/platform";
 
 type Check = { name: string; ok: boolean; detail: string };
@@ -29,6 +30,7 @@ async function runDiagnostics(preferences: Preferences): Promise<Check[]> {
   const checks: Check[] = [];
   let codexPath: string | undefined;
   let claudePath: string | undefined;
+  let openCodePath: string | undefined;
   try {
     codexPath = await findCodexExecutable(preferences.codexExecutable);
     checks.push(await executableCheck("Codex executable", codexPath));
@@ -94,6 +96,27 @@ async function runDiagnostics(preferences: Preferences): Promise<Check[]> {
     });
   } catch (cause) {
     checks.push({ name: "Claude history", ok: false, detail: String(cause) });
+  }
+  try {
+    openCodePath = await findOpenCodeExecutable(preferences.opencodeExecutable);
+    checks.push(await executableCheck("OpenCode executable", openCodePath));
+  } catch (cause) {
+    checks.push({ name: "OpenCode executable", ok: false, detail: String(cause) });
+  }
+  const openCodeApp = await findOpenCodeApp();
+  checks.push({
+    name: "OpenCode desktop app",
+    ok: Boolean(openCodeApp),
+    detail: openCodeApp ?? "Not found in a standard install location",
+  });
+  if (openCodePath) {
+    try {
+      const path = await openCodeDatabasePath(preferences);
+      const info = await stat(path);
+      checks.push({ name: "OpenCode history", ok: info.isFile(), detail: path });
+    } catch (cause) {
+      checks.push({ name: "OpenCode history", ok: false, detail: String(cause) });
+    }
   }
   return checks;
 }
