@@ -2,6 +2,7 @@ import {
   Action,
   ActionPanel,
   Alert,
+  Detail,
   Form,
   Icon,
   Keyboard,
@@ -9,6 +10,7 @@ import {
   closeMainWindow,
   confirmAlert,
   getPreferenceValues,
+  openExtensionPreferences,
   showToast,
   useNavigation,
 } from "@raycast/api";
@@ -28,6 +30,7 @@ import {
   runOpenCodeNewTask,
 } from "./opencode/runner";
 import { isWindows } from "./agents/platform";
+import { enabledNewTaskSources, isNewTaskSourceEnabled } from "./agents/preferences";
 
 const DEFAULT_VALUE = "__harness_default__";
 const EMPTY_CAPABILITIES: HarnessCapabilities = { models: [], permissions: [], efforts: [] };
@@ -40,9 +43,14 @@ export function NewTaskForm(props: {
   closeAfterCreate?: "pop" | "window";
 }) {
   const preferences = getPreferenceValues<Preferences>();
+  const enabledSources = enabledNewTaskSources(preferences);
+  const initialSource =
+    props.defaults?.source && isNewTaskSourceEnabled(preferences, props.defaults.source)
+      ? props.defaults.source
+      : (enabledSources[0] ?? "codex-app");
   const { pop } = useNavigation();
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
-  const [source, setSource] = useState<NewTaskSource>(props.defaults?.source ?? "codex-app");
+  const [source, setSource] = useState<NewTaskSource>(initialSource);
   const [cwd, setCwd] = useState(props.defaults?.cwd ?? "");
   const [model, setModel] = useState(DEFAULT_VALUE);
   const [effort, setEffort] = useState(DEFAULT_VALUE);
@@ -56,6 +64,11 @@ export function NewTaskForm(props: {
     const generation = ++discoveryGeneration.current;
     setIsLoadingCapabilities(true);
     setCapabilityError(undefined);
+    if (!enabledSources.length) {
+      setCapabilities(EMPTY_CAPABILITIES);
+      setIsLoadingCapabilities(false);
+      return;
+    }
     try {
       const next =
         source === "opencode-app"
@@ -90,6 +103,7 @@ export function NewTaskForm(props: {
     preferences.codexExecutable,
     preferences.opencodeExecutable,
     source,
+    enabledSources.length,
   ]);
 
   useEffect(() => {
@@ -227,6 +241,24 @@ export function NewTaskForm(props: {
     }
   }
 
+  if (!enabledSources.length) {
+    return (
+      <Detail
+        navigationTitle="New Agent Task"
+        markdown="No agents are enabled. Choose the agents installed on this computer in raygent's extension settings."
+        actions={
+          <ActionPanel>
+            <Action
+              title="Open Extension Settings"
+              icon={Icon.Gear}
+              onAction={openExtensionPreferences}
+            />
+          </ActionPanel>
+        }
+      />
+    );
+  }
+
   return (
     <Form
       navigationTitle="New Agent Task"
@@ -253,11 +285,21 @@ export function NewTaskForm(props: {
           setPermission(DEFAULT_VALUE);
         }}
       >
-        <Form.Dropdown.Item value="codex-app" title="Codex App" icon="codex.png" />
-        <Form.Dropdown.Item value="codex-cli" title="Codex CLI" icon="codex.png" />
-        <Form.Dropdown.Item value="claude" title="Claude Code" icon="claude.svg" />
-        <Form.Dropdown.Item value="opencode-app" title="OpenCode App" icon="opencode.png" />
-        <Form.Dropdown.Item value="opencode-cli" title="OpenCode CLI" icon="opencode.png" />
+        {isNewTaskSourceEnabled(preferences, "codex-app") ? (
+          <Form.Dropdown.Item value="codex-app" title="Codex App" icon="codex.png" />
+        ) : null}
+        {isNewTaskSourceEnabled(preferences, "codex-cli") ? (
+          <Form.Dropdown.Item value="codex-cli" title="Codex CLI" icon="codex.png" />
+        ) : null}
+        {isNewTaskSourceEnabled(preferences, "claude") ? (
+          <Form.Dropdown.Item value="claude" title="Claude Code" icon="claude.svg" />
+        ) : null}
+        {isNewTaskSourceEnabled(preferences, "opencode-app") ? (
+          <Form.Dropdown.Item value="opencode-app" title="OpenCode App" icon="opencode.png" />
+        ) : null}
+        {isNewTaskSourceEnabled(preferences, "opencode-cli") ? (
+          <Form.Dropdown.Item value="opencode-cli" title="OpenCode CLI" icon="opencode.png" />
+        ) : null}
       </Form.Dropdown>
       <Form.FilePicker
         id="cwd"

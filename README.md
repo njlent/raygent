@@ -26,7 +26,7 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 
 ## Current state
 
-- Browse and search Codex App, Codex CLI, Claude Code, and OpenCode App/CLI history in one project-grouped view or in dedicated source views, including archived Codex and OpenCode sessions.
+- Choose enabled agents during first-run onboarding or later in extension settings, then browse their history in one project-grouped view or in dedicated source views, including archived Codex and OpenCode sessions.
 - Start harness-specific tasks with a project, task name, local context, and model, effort or variant, and permission choices discovered from the installed tools.
 - Track live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states. Tasks needing attention are prioritized in the main list and monitored from the macOS menu-bar Attention Center.
 - Read live, newest-first conversations and reply to idle sessions, steer supported running turns, stop work, approve Codex requests, and answer Codex questions without leaving Raycast.

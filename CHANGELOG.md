@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Added first-run and extension-setting controls for enabling Codex App, Codex CLI, Claude Code, and OpenCode independently; disabled agents are omitted from history, monitoring, diagnostics, task creation, and handoffs.
 - Focused the terminal window already hosting a live Codex, Claude Code, or OpenCode session when resuming, instead of always opening a new terminal, on macOS (Terminal and iTerm2 tab matching by tty) and Windows (console-window focus through the hosting terminal).
 - Showed open Claude Code sessions resting at the prompt as Ready instead of Working, and flagged sessions blocked on a terminal prompt as Needs Input, by reading the session status Claude Code records; open sessions stay read-only in Raycast either way.
 - Resolved Windows npm OpenCode shims to their native executable so background history refreshes no longer flash PowerShell windows, retried transient incomplete history JSON once, and avoided unchanged idle-session rerenders.

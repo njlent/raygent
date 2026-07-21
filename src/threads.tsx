@@ -9,6 +9,7 @@ import {
   Toast,
   getPreferenceValues,
   open,
+  openExtensionPreferences,
   showToast,
   useNavigation,
 } from "@raycast/api";
@@ -34,6 +35,7 @@ import { matchesThreadFilter, type ThreadFilter } from "./agents/filter";
 import { NewTaskForm } from "./new-task-form";
 import { projectName } from "./agents/platform";
 import { APPROVE_ONCE_SHORTCUT, APPROVE_SESSION_SHORTCUT } from "./agents/shortcuts";
+import { hasEnabledAgents, isAgentSourceEnabled } from "./agents/preferences";
 
 export type ThreadScope = "all" | AgentSource;
 
@@ -66,10 +68,15 @@ function titleForScope(scope: ThreadScope): string {
   return "Claude Code Threads";
 }
 
-function sourcesForScope(scope: ThreadScope): string[] | undefined {
+function sourcesForScope(
+  scope: ThreadScope,
+  wantsCodexApp: boolean,
+  wantsCodexCli: boolean,
+): string[] | undefined {
   if (scope === "codex-app") return CODEX_APP_SOURCES;
   if (scope === "codex-cli") return CODEX_CLI_SOURCES;
-  return undefined;
+  if (scope !== "all") return undefined;
+  return [...(wantsCodexApp ? CODEX_APP_SOURCES : []), ...(wantsCodexCli ? CODEX_CLI_SOURCES : [])];
 }
 
 function AgentThreadDetail(props: { entry: Entry; preferences: Preferences }) {
@@ -107,10 +114,21 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
   const clientsRef = useRef<ControllerClients | undefined>(undefined);
   const retainedActiveFollows = useRef(new Map<string, () => void>());
   const openedInitialThread = useRef(false);
-  const wantsCodex =
-    props.scope === "all" || props.scope === "codex-app" || props.scope === "codex-cli";
-  const wantsClaude = props.scope === "all" || props.scope === "claude-code";
-  const wantsOpenCode = props.scope === "all" || props.scope === "opencode";
+  const wantsCodexApp =
+    (props.scope === "all" || props.scope === "codex-app") &&
+    isAgentSourceEnabled(preferences, "codex-app");
+  const wantsCodexCli =
+    (props.scope === "all" || props.scope === "codex-cli") &&
+    isAgentSourceEnabled(preferences, "codex-cli");
+  const wantsCodex = wantsCodexApp || wantsCodexCli;
+  const wantsClaude =
+    (props.scope === "all" || props.scope === "claude-code") &&
+    isAgentSourceEnabled(preferences, "claude-code");
+  const wantsOpenCode =
+    (props.scope === "all" || props.scope === "opencode") &&
+    isAgentSourceEnabled(preferences, "opencode");
+  const anyAgentEnabled = hasEnabledAgents(preferences);
+  const scopeEnabled = props.scope === "all" || isAgentSourceEnabled(preferences, props.scope);
 
   const load = useCallback(
     async (controller = clientsRef.current, showFailure = false) => {
@@ -126,7 +144,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
             .listThreads(
               limit,
               props.scope === "all" && Boolean(preferences.includeSubagents),
-              sourcesForScope(props.scope),
+              sourcesForScope(props.scope, wantsCodexApp, wantsCodexCli),
               true,
             )
             .then((threads) => {
@@ -183,6 +201,8 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
       props.scope,
       wantsClaude,
       wantsCodex,
+      wantsCodexApp,
+      wantsCodexCli,
       wantsOpenCode,
     ],
   );
@@ -197,7 +217,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
       };
     }
 
-    void connectController(preferences)
+    void connectController(preferences, { connectDesktop: wantsCodexApp })
       .then(async (connected) => {
         if (!active) return;
         clientsRef.current = connected;
@@ -282,26 +302,28 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
   }, [clients, load, wantsClaude]);
 
   const entries = useMemo<Entry[]>(() => {
-    const codex = codexThreads.map((thread): Entry => {
-      const live = liveThreads[thread.id];
-      return {
-        key: `codex:${thread.id}`,
-        source: codexThreadSource(thread),
-        id: thread.id,
-        title: threadTitle(thread),
-        preview: thread.preview,
-        cwd: thread.cwd,
-        updatedAt: thread.updatedAt,
-        status: effectiveDesktopListStatus(
-          thread.status,
-          live?.state.threadRuntimeStatus,
-          lastKnownDesktopStatuses[thread.id],
-        ),
-        archived: thread.archived,
-        codex: thread,
-        live,
-      };
-    });
+    const codex = codexThreads
+      .filter((thread) => isAgentSourceEnabled(preferences, codexThreadSource(thread)))
+      .map((thread): Entry => {
+        const live = liveThreads[thread.id];
+        return {
+          key: `codex:${thread.id}`,
+          source: codexThreadSource(thread),
+          id: thread.id,
+          title: threadTitle(thread),
+          preview: thread.preview,
+          cwd: thread.cwd,
+          updatedAt: thread.updatedAt,
+          status: effectiveDesktopListStatus(
+            thread.status,
+            live?.state.threadRuntimeStatus,
+            lastKnownDesktopStatuses[thread.id],
+          ),
+          archived: thread.archived,
+          codex: thread,
+          live,
+        };
+      });
     const claude = claudeThreads.map((thread): Entry => ({
       key: `claude:${thread.id}`,
       source: "claude-code",
@@ -365,7 +387,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
     if (wantsCodex && !clients) {
       setIsLoading(true);
       try {
-        const connected = await connectController(preferences);
+        const connected = await connectController(preferences, { connectDesktop: wantsCodexApp });
         clientsRef.current = connected;
         setClients(connected);
         await load(connected, true);
@@ -491,11 +513,13 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
                 />
               </>
             ) : null}
-            <Action.Push
-              title="New Agent Task"
-              icon={Icon.Plus}
-              target={<NewTaskForm onCreated={() => load(clients)} />}
-            />
+            {anyAgentEnabled ? (
+              <Action.Push
+                title="New Agent Task"
+                icon={Icon.Plus}
+                target={<NewTaskForm onCreated={() => load(clients)} />}
+              />
+            ) : null}
             <Action
               title={
                 entry.source === "codex-app"
@@ -561,26 +585,34 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
           {props.scope === "all" ? (
             <>
               <List.Dropdown.Section title="Source">
-                <List.Dropdown.Item
-                  title="Codex App"
-                  value="codex-app"
-                  icon={sourceIcon("codex-app")}
-                />
-                <List.Dropdown.Item
-                  title="Codex CLI"
-                  value="codex-cli"
-                  icon={sourceIcon("codex-cli")}
-                />
-                <List.Dropdown.Item
-                  title="Claude Code"
-                  value="claude-code"
-                  icon={sourceIcon("claude-code")}
-                />
-                <List.Dropdown.Item
-                  title="OpenCode"
-                  value="opencode"
-                  icon={sourceIcon("opencode")}
-                />
+                {isAgentSourceEnabled(preferences, "codex-app") ? (
+                  <List.Dropdown.Item
+                    title="Codex App"
+                    value="codex-app"
+                    icon={sourceIcon("codex-app")}
+                  />
+                ) : null}
+                {isAgentSourceEnabled(preferences, "codex-cli") ? (
+                  <List.Dropdown.Item
+                    title="Codex CLI"
+                    value="codex-cli"
+                    icon={sourceIcon("codex-cli")}
+                  />
+                ) : null}
+                {isAgentSourceEnabled(preferences, "claude-code") ? (
+                  <List.Dropdown.Item
+                    title="Claude Code"
+                    value="claude-code"
+                    icon={sourceIcon("claude-code")}
+                  />
+                ) : null}
+                {isAgentSourceEnabled(preferences, "opencode") ? (
+                  <List.Dropdown.Item
+                    title="OpenCode"
+                    value="opencode"
+                    icon={sourceIcon("opencode")}
+                  />
+                ) : null}
               </List.Dropdown.Section>
             </>
           ) : null}
@@ -599,7 +631,22 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
         </List.Dropdown>
       }
     >
-      {error && entries.length === 0 ? (
+      {!scopeEnabled || (props.scope === "all" && !anyAgentEnabled) ? (
+        <List.EmptyView
+          title={props.scope === "all" ? "No Agents Enabled" : `${navigationTitle} Disabled`}
+          description="Enable the agents installed on this computer in raygent's extension settings."
+          icon={Icon.Gear}
+          actions={
+            <ActionPanel>
+              <Action
+                title="Open Extension Settings"
+                icon={Icon.Gear}
+                onAction={openExtensionPreferences}
+              />
+            </ActionPanel>
+          }
+        />
+      ) : error && entries.length === 0 ? (
         <List.EmptyView
           title="Agent Histories Unavailable"
           description={error}

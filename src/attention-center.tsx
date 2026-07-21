@@ -30,6 +30,7 @@ import type { ClaudeThread } from "./claude/types";
 import { loadOpenCodeThreads } from "./opencode/history";
 import type { OpenCodeThread } from "./opencode/types";
 import { projectName } from "./agents/platform";
+import { hasEnabledAgents, isAgentSourceEnabled } from "./agents/preferences";
 
 const STATUS_STORAGE_KEY = "attention-center-statuses-v1";
 const RECENT_STORAGE_KEY = "attention-center-recent-v1";
@@ -109,6 +110,12 @@ async function notifyTransitions(entries: AttentionEntry[]): Promise<void> {
 export default function AttentionCenterCommand() {
   const preferences = useMemo(() => getPreferenceValues<Preferences>(), []);
   const enabled = preferences.attentionCenter !== false;
+  const wantsCodexApp = isAgentSourceEnabled(preferences, "codex-app");
+  const wantsCodexCli = isAgentSourceEnabled(preferences, "codex-cli");
+  const wantsCodex = wantsCodexApp || wantsCodexCli;
+  const wantsClaude = isAgentSourceEnabled(preferences, "claude-code");
+  const wantsOpenCode = isAgentSourceEnabled(preferences, "opencode");
+  const anyAgentEnabled = hasEnabledAgents(preferences);
   const recentCount = Number(preferences.attentionRecentCount ?? "5");
   const [clients, setClients] = useState<ControllerClients>();
   const [codexThreads, setCodexThreads] = useState<CodexThread[]>([]);
@@ -141,9 +148,13 @@ export default function AttentionCenterCommand() {
 
   useEffect(() => {
     if (!enabled) return;
+    if (!wantsCodex) {
+      setConnectionError(undefined);
+      return;
+    }
     let active = true;
 
-    void connectController(preferences)
+    void connectController(preferences, { connectDesktop: wantsCodexApp })
       .then((value) => {
         if (!active) return;
         setConnectionError(undefined);
@@ -152,27 +163,15 @@ export default function AttentionCenterCommand() {
       .catch((cause) => {
         if (!active) return;
         setConnectionError(`Codex: ${cause instanceof Error ? cause.message : String(cause)}`);
-        void Promise.allSettled([
-          loadClaudeThreads(Number(preferences.threadLimit || 50)).then((threads) => {
-            if (active) setClaudeThreads(threads);
-          }),
-          loadOpenCodeThreads(Number(preferences.threadLimit || 50), false, preferences).then(
-            (threads) => {
-              if (active) setOpenCodeThreads(threads);
-            },
-          ),
-        ]).finally(() => {
-          if (active) setIsLoading(false);
-        });
       });
 
     return () => {
       active = false;
     };
-  }, [enabled, preferences]);
+  }, [enabled, preferences, wantsCodex]);
 
   useEffect(() => {
-    if (!enabled || clients?.desktop) return;
+    if (!enabled || !wantsCodexApp || clients?.desktop) return;
     let active = true;
     const reconnect = () => {
       void getDesktopIpc().then((desktop) => {
@@ -186,7 +185,7 @@ export default function AttentionCenterCommand() {
       active = false;
       clearInterval(timer);
     };
-  }, [clients?.desktop, enabled]);
+  }, [clients?.desktop, enabled, wantsCodexApp]);
 
   useEffect(() => {
     const desktop = clients?.desktop;
@@ -229,12 +228,12 @@ export default function AttentionCenterCommand() {
   }, []);
 
   useEffect(() => {
-    if (!enabled || !clients) return;
+    if (!enabled) return;
     let active = true;
     let refreshing = false;
 
     const probeDesktopThreads = (threads: CodexThread[]): Promise<void> => {
-      const desktop = clients?.desktop;
+      const desktop = wantsCodexApp ? clients?.desktop : undefined;
       if (!desktop) return Promise.resolve();
       const currentIds = new Set(threads.map((thread) => thread.id));
       for (const threadId of followedThreads.current.keys()) {
@@ -267,15 +266,25 @@ export default function AttentionCenterCommand() {
       if (refreshing) return;
       refreshing = true;
       try {
+        const codexSources = [
+          ...(wantsCodexApp ? ["vscode", "appServer", "unknown"] : []),
+          ...(wantsCodexCli ? ["cli", "exec"] : []),
+        ];
         const [codexResult, claudeResult, openCodeResult] = await Promise.allSettled([
-          clients.appServer.listThreads(
-            Number(preferences.threadLimit || 50),
-            false,
-            undefined,
-            false,
-          ),
-          loadClaudeThreads(Number(preferences.threadLimit || 50)),
-          loadOpenCodeThreads(Number(preferences.threadLimit || 50), false, preferences),
+          wantsCodex && clients
+            ? clients.appServer.listThreads(
+                Number(preferences.threadLimit || 50),
+                false,
+                codexSources,
+                false,
+              )
+            : Promise.resolve([] as CodexThread[]),
+          wantsClaude
+            ? loadClaudeThreads(Number(preferences.threadLimit || 50))
+            : Promise.resolve([] as ClaudeThread[]),
+          wantsOpenCode
+            ? loadOpenCodeThreads(Number(preferences.threadLimit || 50), false, preferences)
+            : Promise.resolve([] as OpenCodeThread[]),
         ]);
         if (!active) return;
         if (codexResult.status === "fulfilled") {
@@ -306,20 +315,32 @@ export default function AttentionCenterCommand() {
       active = false;
       clearInterval(timer);
     };
-  }, [clients, enabled, preferences.threadLimit]);
+  }, [
+    clients,
+    enabled,
+    preferences,
+    preferences.threadLimit,
+    wantsClaude,
+    wantsCodex,
+    wantsCodexApp,
+    wantsCodexCli,
+    wantsOpenCode,
+  ]);
 
   const entries = useMemo<AttentionEntry[]>(
     () =>
       sortNewestFirst([
-        ...codexThreads.map((thread) => ({
-          key: `codex:${thread.id}`,
-          id: thread.id,
-          title: threadTitle(thread),
-          cwd: thread.cwd,
-          source: codexThreadSource(thread),
-          status: effectiveAttentionStatus(thread.status, desktopStatuses[thread.id]),
-          updatedAt: thread.updatedAt,
-        })),
+        ...codexThreads
+          .filter((thread) => isAgentSourceEnabled(preferences, codexThreadSource(thread)))
+          .map((thread) => ({
+            key: `codex:${thread.id}`,
+            id: thread.id,
+            title: threadTitle(thread),
+            cwd: thread.cwd,
+            source: codexThreadSource(thread),
+            status: effectiveAttentionStatus(thread.status, desktopStatuses[thread.id]),
+            updatedAt: thread.updatedAt,
+          })),
         ...claudeThreads.map((thread) => ({
           key: `claude:${thread.id}`,
           id: thread.id,
@@ -339,7 +360,7 @@ export default function AttentionCenterCommand() {
           updatedAt: thread.updatedAt,
         })),
       ]),
-    [claudeThreads, codexThreads, desktopStatuses, openCodeThreads],
+    [claudeThreads, codexThreads, desktopStatuses, openCodeThreads, preferences],
   );
 
   useEffect(() => {
@@ -421,11 +442,13 @@ export default function AttentionCenterCommand() {
           icon={Icon.List}
           onAction={() => launchCommand({ name: "threads", type: LaunchType.UserInitiated })}
         />
-        <MenuBarExtra.Item
-          title="New Agent Task"
-          icon={Icon.Plus}
-          onAction={() => launchCommand({ name: "new-task", type: LaunchType.UserInitiated })}
-        />
+        {anyAgentEnabled ? (
+          <MenuBarExtra.Item
+            title="New Agent Task"
+            icon={Icon.Plus}
+            onAction={() => launchCommand({ name: "new-task", type: LaunchType.UserInitiated })}
+          />
+        ) : null}
       </MenuBarExtra.Section>
     </MenuBarExtra>
   );

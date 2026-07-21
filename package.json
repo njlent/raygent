@@ -84,6 +84,42 @@
   ],
   "preferences": [
     {
+      "name": "enableCodexApp",
+      "title": "Enabled Agents",
+      "description": "Choose the installed agents that raygent should load and monitor.",
+      "type": "checkbox",
+      "required": true,
+      "default": true,
+      "label": "Codex App"
+    },
+    {
+      "name": "enableCodexCli",
+      "title": "",
+      "description": "",
+      "type": "checkbox",
+      "required": true,
+      "default": true,
+      "label": "Codex CLI"
+    },
+    {
+      "name": "enableClaudeCode",
+      "title": "",
+      "description": "",
+      "type": "checkbox",
+      "required": true,
+      "default": true,
+      "label": "Claude Code"
+    },
+    {
+      "name": "enableOpenCode",
+      "title": "",
+      "description": "",
+      "type": "checkbox",
+      "required": true,
+      "default": true,
+      "label": "OpenCode App and CLI"
+    },
+    {
       "name": "codexExecutable",
       "title": "Codex Executable",
       "description": "Optional Codex command or executable path. Common CLI and desktop runtime locations are detected automatically.",

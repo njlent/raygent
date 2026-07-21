@@ -39,6 +39,7 @@ import {
   renderRepositoryMarkdown,
   type RepositoryContext,
 } from "../agents/repository";
+import { isAgentSourceEnabled } from "../agents/preferences";
 
 function OpenCodeActivityInspector(props: { thread: OpenCodeThread }) {
   const markdown = useMemo(() => renderOpenCodeActivity(props.thread), [props.thread]);
@@ -58,7 +59,7 @@ function OpenCodeActivityInspector(props: { thread: OpenCodeThread }) {
 function OpenCodeHandoffTarget(props: {
   thread: OpenCodeThread;
   repository: RepositoryContext | null | undefined;
-  target: "codex-app" | "claude";
+  target: "codex-app" | "codex-cli" | "claude";
 }) {
   const prompt = useMemo(
     () =>
@@ -296,20 +297,31 @@ export function OpenCodeThreadDetail(props: {
           />
         </ActionPanel.Section>
         <ActionPanel.Section title="Export and Handoff">
-          <Action.Push
-            title="Hand off to Codex"
-            icon="codex.png"
-            target={
-              <OpenCodeHandoffTarget thread={thread} repository={repository} target="codex-app" />
-            }
-          />
-          <Action.Push
-            title="Hand off to Claude Code"
-            icon="claude.svg"
-            target={
-              <OpenCodeHandoffTarget thread={thread} repository={repository} target="claude" />
-            }
-          />
+          {isAgentSourceEnabled(props.preferences, "codex-app") ||
+          isAgentSourceEnabled(props.preferences, "codex-cli") ? (
+            <Action.Push
+              title="Hand off to Codex"
+              icon="codex.png"
+              target={
+                <OpenCodeHandoffTarget
+                  thread={thread}
+                  repository={repository}
+                  target={
+                    isAgentSourceEnabled(props.preferences, "codex-app") ? "codex-app" : "codex-cli"
+                  }
+                />
+              }
+            />
+          ) : null}
+          {isAgentSourceEnabled(props.preferences, "claude-code") ? (
+            <Action.Push
+              title="Hand off to Claude Code"
+              icon="claude.svg"
+              target={
+                <OpenCodeHandoffTarget thread={thread} repository={repository} target="claude" />
+              }
+            />
+          ) : null}
           {latestAssistant ? (
             <Action.CopyToClipboard
               title="Copy Latest OpenCode Response"

@@ -8,6 +8,14 @@
 /* eslint-disable @typescript-eslint/ban-types */
 
 type ExtensionPreferences = {
+  /** Enabled Agents - Choose the installed agents that raygent should load and monitor. */
+  "enableCodexApp": boolean,
+  /**  -  */
+  "enableCodexCli": boolean,
+  /**  -  */
+  "enableClaudeCode": boolean,
+  /**  -  */
+  "enableOpenCode": boolean,
   /** Codex Executable - Optional Codex command or executable path. Common CLI and desktop runtime locations are detected automatically. */
   "codexExecutable"?: string,
   /** Claude Code Executable - Optional path to the Claude Code binary. Common install locations are detected automatically. */

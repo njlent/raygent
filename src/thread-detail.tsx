@@ -60,6 +60,7 @@ import {
 import { approvalDetails, type ApprovalDetails } from "./codex/approval";
 import { APPROVE_ONCE_SHORTCUT, APPROVE_SESSION_SHORTCUT } from "./agents/shortcuts";
 import { isWindows } from "./agents/platform";
+import { isAgentSourceEnabled } from "./agents/preferences";
 
 function CodexActivityInspector(props: { thread: CodexThread; live?: LiveThread }) {
   const markdown = useMemo(
@@ -151,7 +152,7 @@ export function ThreadDetail(props: {
     let onServerRequest: ((message: AppServerMessage) => void) | undefined;
     let releaseFollow: (() => void) | undefined;
 
-    void connectController(props.preferences)
+    void connectController(props.preferences, { connectDesktop: surface === "codex-app" })
       .then(async (connected) => {
         if (!active) return;
         controller = connected;
@@ -608,32 +609,36 @@ export function ThreadDetail(props: {
           />
         </ActionPanel.Section>
         <ActionPanel.Section title="Export and Handoff">
-          <Action.Push
-            title="Hand off to Claude Code"
-            icon="claude.svg"
-            target={
-              <CodexHandoffTarget
-                thread={thread}
-                surface={surface}
-                messages={messages}
-                repository={repository}
-                target="claude"
-              />
-            }
-          />
-          <Action.Push
-            title="Hand off to OpenCode"
-            icon="opencode.png"
-            target={
-              <CodexHandoffTarget
-                thread={thread}
-                surface={surface}
-                messages={messages}
-                repository={repository}
-                target="opencode-cli"
-              />
-            }
-          />
+          {isAgentSourceEnabled(props.preferences, "claude-code") ? (
+            <Action.Push
+              title="Hand off to Claude Code"
+              icon="claude.svg"
+              target={
+                <CodexHandoffTarget
+                  thread={thread}
+                  surface={surface}
+                  messages={messages}
+                  repository={repository}
+                  target="claude"
+                />
+              }
+            />
+          ) : null}
+          {isAgentSourceEnabled(props.preferences, "opencode") ? (
+            <Action.Push
+              title="Hand off to OpenCode"
+              icon="opencode.png"
+              target={
+                <CodexHandoffTarget
+                  thread={thread}
+                  surface={surface}
+                  messages={messages}
+                  repository={repository}
+                  target="opencode-cli"
+                />
+              }
+            />
+          ) : null}
           {latestAssistant ? (
             <Action.CopyToClipboard
               title="Copy Latest Codex Response"

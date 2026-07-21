@@ -27,8 +27,12 @@ export type ControllerClients = {
 
 export async function connectController(
   preferences: Pick<Preferences, "codexExecutable">,
+  options: { connectDesktop?: boolean } = {},
 ): Promise<ControllerClients> {
-  const [appServer, desktop] = await Promise.all([getAppServer(preferences), getDesktopIpc()]);
+  const [appServer, desktop] = await Promise.all([
+    getAppServer(preferences),
+    options.connectDesktop === false ? Promise.resolve(null) : getDesktopIpc(),
+  ]);
   return { appServer, desktop };
 }
 

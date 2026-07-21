@@ -131,6 +131,10 @@ export type Preferences = {
   codexExecutable?: string;
   claudeExecutable?: string;
   opencodeExecutable?: string;
+  enableCodexApp?: boolean;
+  enableCodexCli?: boolean;
+  enableClaudeCode?: boolean;
+  enableOpenCode?: boolean;
   threadLimit: string;
   includeSubagents?: boolean;
   attentionCenter?: boolean;
