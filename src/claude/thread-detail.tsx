@@ -129,6 +129,7 @@ export function ClaudeThreadDetail(props: {
 
   const status = presentStatus(thread.status);
   const working = thread.status.type === "active";
+  const locked = working || thread.openElsewhere;
   const latestAssistant = thread.messages.find((message) => message.role === "assistant");
 
   function exportOptions() {
@@ -152,8 +153,8 @@ export function ClaudeThreadDetail(props: {
   }
 
   async function sendMessage(text: string, attachments: string[] = []) {
-    if (working && !runRef.current) {
-      throw new Error("This Claude Code session is active outside raygent. Resume it in Terminal.");
+    if (locked && !runRef.current) {
+      throw new Error("This Claude Code session is open outside raygent. Resume it in Terminal.");
     }
     if (runRef.current) throw new Error("Claude Code is already working on this session.");
     const context = attachments.length
@@ -217,9 +218,9 @@ export function ClaudeThreadDetail(props: {
     return (
       <ActionPanel>
         <ActionPanel.Section title="Chat">
-          {!working && draft.trim() ? (
+          {!locked && draft.trim() ? (
             <Action title="Send Message" icon={Icon.ArrowRight} onAction={sendDraft} />
-          ) : !working ? (
+          ) : !locked ? (
             <Action.Push
               title="Write Message"
               icon={Icon.Message}
@@ -395,7 +396,11 @@ export function ClaudeThreadDetail(props: {
       searchText={draft}
       onSearchTextChange={setDraft}
       searchBarPlaceholder={
-        working ? "Claude is active — resume in Terminal" : "Message Claude…  ↵ send"
+        working
+          ? "Claude is active — resume in Terminal"
+          : thread.openElsewhere
+            ? "Claude is open in Terminal — resume to jump there"
+            : "Message Claude…  ↵ send"
       }
       actions={actions()}
     >

@@ -27,6 +27,7 @@ export type ClaudeThread = {
   createdAt: number;
   updatedAt: number;
   status: ThreadStatus;
+  openElsewhere: boolean;
   model?: string;
   messages: ClaudeMessage[];
   activities: Array<{

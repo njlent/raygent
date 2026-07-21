@@ -4,6 +4,7 @@ import { watch, type Dirent, type FSWatcher } from "node:fs";
 import { open as openFile, readFile, readdir, stat } from "node:fs/promises";
 
 import type { ClaudeFileChange, ClaudeHistoryRecord, ClaudeMessage, ClaudeThread } from "./types";
+import type { ThreadStatus } from "../codex/types";
 import { execExecutable, expandHome, isWindows } from "../agents/platform";
 
 const CLAUDE_ROOT = process.env.CLAUDE_CONFIG_DIR
@@ -181,11 +182,23 @@ function currentBranch(records: ClaudeHistoryRecord[]): ClaudeHistoryRecord[] {
   );
 }
 
+export type LiveClaudeSession = { pid: number; status?: string };
+
+export function liveClaudeThreadStatus(
+  live: LiveClaudeSession | Pick<LiveClaudeSession, "status"> | boolean | undefined,
+): ThreadStatus {
+  if (!live) return { type: "idle" };
+  const status = typeof live === "object" ? live.status : undefined;
+  if (status === "idle") return { type: "idle" };
+  if (status === "waiting") return { type: "active", activeFlags: ["waitingOnUserInput"] };
+  return { type: "active", activeFlags: [] };
+}
+
 export function parseClaudeHistory(
   records: ClaudeHistoryRecord[],
   filePath: string,
   modifiedAt: number,
-  active = false,
+  live: Pick<LiveClaudeSession, "status"> | boolean = false,
   initialCwd?: string,
 ): ClaudeThread {
   records = currentBranch(records);
@@ -304,8 +317,10 @@ export function parseClaudeHistory(
     resumeCwd: resumeCwd || cwd || homedir(),
     createdAt,
     updatedAt,
-    status:
-      active || raygentRunning.has(id) ? { type: "active", activeFlags: [] } : { type: "idle" },
+    status: raygentRunning.has(id)
+      ? { type: "active", activeFlags: [] }
+      : liveClaudeThreadStatus(live),
+    openElsewhere: Boolean(live) && !raygentRunning.has(id),
     model,
     messages: messages.reverse().slice(0, MAX_MESSAGES),
     activities: activities.slice(-MAX_ACTIVITIES),
@@ -386,16 +401,17 @@ type ClaudeSession = {
   pid?: number;
   sessionId?: string;
   procStart?: string;
+  status?: string;
 };
 
-async function liveClaudeSessions(): Promise<Map<string, number>> {
+async function liveClaudeSessions(): Promise<Map<string, LiveClaudeSession>> {
   let names: string[];
   try {
     names = await readdir(CLAUDE_SESSIONS);
   } catch {
     return new Map();
   }
-  const active = new Map<string, number>();
+  const active = new Map<string, LiveClaudeSession>();
   await Promise.all(
     names
       .filter((name) => name.endsWith(".json"))
@@ -405,13 +421,14 @@ async function liveClaudeSessions(): Promise<Map<string, number>> {
             await readFile(join(CLAUDE_SESSIONS, name), "utf8"),
           ) as ClaudeSession;
           if (!session.pid || !session.sessionId) return;
+          const record = { pid: session.pid, status: session.status };
           if (!session.procStart || isWindows) {
             try {
               process.kill(session.pid, 0);
-              active.set(session.sessionId, session.pid);
+              active.set(session.sessionId, record);
             } catch (cause) {
               if ((cause as NodeJS.ErrnoException).code === "EPERM") {
-                active.set(session.sessionId, session.pid);
+                active.set(session.sessionId, record);
               }
             }
             return;
@@ -423,7 +440,7 @@ async function liveClaudeSessions(): Promise<Map<string, number>> {
             "lstart=",
           ]);
           if (stdout.trim() === session.procStart.trim()) {
-            active.set(session.sessionId, session.pid);
+            active.set(session.sessionId, record);
           }
         } catch {
           // Stale or concurrently removed session record.
@@ -433,12 +450,8 @@ async function liveClaudeSessions(): Promise<Map<string, number>> {
   return active;
 }
 
-async function liveClaudeSessionIds(): Promise<Set<string>> {
-  return new Set((await liveClaudeSessions()).keys());
-}
-
 export async function liveClaudeSessionPid(sessionId: string): Promise<number | undefined> {
-  return (await liveClaudeSessions()).get(sessionId);
+  return (await liveClaudeSessions()).get(sessionId)?.pid;
 }
 
 async function readRecentRecords(filePath: string, size: number): Promise<ClaudeHistoryRecord[]> {
@@ -489,16 +502,19 @@ async function readInitialCwd(filePath: string, size: number): Promise<string | 
   }
 }
 
-async function parseFile(filePath: string, activeIds: Set<string>): Promise<ClaudeThread> {
+async function parseFile(
+  filePath: string,
+  sessions: Map<string, LiveClaudeSession>,
+): Promise<ClaudeThread> {
   const info = await stat(filePath);
   const cached = cache.get(filePath);
   if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+    const live = sessions.get(cached.thread.id);
+    const raygentActive = raygentRunning.has(cached.thread.id);
     return {
       ...cached.thread,
-      status:
-        activeIds.has(cached.thread.id) || raygentRunning.has(cached.thread.id)
-          ? { type: "active", activeFlags: [] }
-          : { type: "idle" },
+      status: raygentActive ? { type: "active", activeFlags: [] } : liveClaudeThreadStatus(live),
+      openElsewhere: Boolean(live) && !raygentActive,
     };
   }
   const [records, initialCwd] = await Promise.all([
@@ -510,7 +526,7 @@ async function parseFile(filePath: string, activeIds: Set<string>): Promise<Clau
     records,
     filePath,
     info.mtimeMs / 1_000,
-    activeIds.has(id),
+    sessions.get(id) ?? false,
     initialCwd,
   );
   cache.set(filePath, { mtimeMs: info.mtimeMs, size: info.size, thread });
@@ -518,7 +534,7 @@ async function parseFile(filePath: string, activeIds: Set<string>): Promise<Clau
 }
 
 export async function loadClaudeThreads(limit: number): Promise<ClaudeThread[]> {
-  const [files, activeIds] = await Promise.all([historyFiles(), liveClaudeSessionIds()]);
+  const [files, sessions] = await Promise.all([historyFiles(), liveClaudeSessions()]);
   const candidates = (
     await Promise.all(
       files.map(async (filePath) => {
@@ -535,7 +551,7 @@ export async function loadClaudeThreads(limit: number): Promise<ClaudeThread[]> 
     .sort((left, right) => right.info.mtimeMs - left.info.mtimeMs)
     .slice(0, limit)) {
     try {
-      threads.push(await parseFile(filePath, activeIds));
+      threads.push(await parseFile(filePath, sessions));
     } catch {
       // History can be removed while Claude cleanup runs. Keep the remaining sessions.
     }
@@ -544,11 +560,11 @@ export async function loadClaudeThreads(limit: number): Promise<ClaudeThread[]> 
 }
 
 export async function loadClaudeThread(filePath: string): Promise<ClaudeThread> {
-  return parseFile(filePath, await liveClaudeSessionIds());
+  return parseFile(filePath, await liveClaudeSessions());
 }
 
 export async function isClaudeSessionLive(sessionId: string): Promise<boolean> {
-  return (await liveClaudeSessionIds()).has(sessionId);
+  return (await liveClaudeSessions()).has(sessionId);
 }
 
 export function claudeConfigDir(): string | undefined {
