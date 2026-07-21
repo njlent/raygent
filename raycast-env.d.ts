@@ -12,14 +12,14 @@ type ExtensionPreferences = {
   "enableCodexApp": boolean,
   /**  -  */
   "enableCodexCli": boolean,
-  /**  -  */
-  "enableClaudeCode": boolean,
-  /**  -  */
-  "enableOpenCode": boolean,
   /** Codex Executable - Optional Codex command or executable path. Common CLI and desktop runtime locations are detected automatically. */
   "codexExecutable"?: string,
+  /**  -  */
+  "enableClaudeCode": boolean,
   /** Claude Code Executable - Optional path to the Claude Code binary. Common install locations are detected automatically. */
   "claudeExecutable"?: string,
+  /**  -  */
+  "enableOpenCode": boolean,
   /** OpenCode Executable - Optional path to the OpenCode CLI. Common macOS and Windows install locations are detected automatically. */
   "opencodeExecutable"?: string,
   /** Thread Limit - Maximum number of recent threads loaded into Raycast. */
@@ -35,7 +35,6 @@ type ExtensionPreferences = {
   /** Project Grouping - Group the unified thread list by working directory instead of one timeline. */
   "groupByProject": boolean
 }
-
 /** Preferences accessible in all the extension's commands */
 declare type Preferences = ExtensionPreferences
 
@@ -52,6 +51,8 @@ declare namespace Preferences {
   export type Opencode = ExtensionPreferences & {}
   /** Preferences accessible in the `new-task` command */
   export type NewTask = ExtensionPreferences & {}
+  /** Preferences accessible in the `usage` command */
+  export type Usage = ExtensionPreferences & {}
   /** Preferences accessible in the `diagnostics` command */
   export type Diagnostics = ExtensionPreferences & {}
   /** Preferences accessible in the `attention-center` command */
@@ -71,6 +72,8 @@ declare namespace Arguments {
   export type Opencode = {}
   /** Arguments passed to the `new-task` command */
   export type NewTask = {}
+  /** Arguments passed to the `usage` command */
+  export type Usage = {}
   /** Arguments passed to the `diagnostics` command */
   export type Diagnostics = {}
   /** Arguments passed to the `attention-center` command */

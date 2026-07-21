@@ -12,8 +12,10 @@ import { useEffect, useMemo, useState } from "react";
 
 import { hasEnabledAgents, isAgentSourceEnabled } from "./agents/preferences";
 import { execExecutable, isWindows } from "./agents/platform";
+import type { AgentUsageReport, UsageMetric } from "./agents/usage";
 import { claudeProjectsDir } from "./claude/history";
 import { findClaudeExecutable } from "./claude/runner";
+import { collectClaudeUsage } from "./claude/usage";
 import {
   AppServerClient,
   findCodexDesktopApp,
@@ -21,7 +23,9 @@ import {
 } from "./codex/app-server-client";
 import { DESKTOP_SOCKET_PATH, DesktopIpcClient } from "./codex/desktop-ipc-client";
 import type { Preferences } from "./codex/types";
+import { collectCodexUsage } from "./codex/usage";
 import { findOpenCodeApp, findOpenCodeExecutable, openCodeDatabasePath } from "./opencode/runner";
+import { collectOpenCodeUsage } from "./opencode/usage";
 
 type DiagnosticGroup = "Configuration" | "Codex" | "Claude Code" | "OpenCode";
 
@@ -33,6 +37,9 @@ type Check = {
   location?: string;
   version?: string;
   revealPath?: string;
+  warning?: boolean;
+  metrics?: UsageMetric[];
+  markdown?: string;
 };
 
 const GROUP_ORDER: DiagnosticGroup[] = ["Configuration", "Codex", "Claude Code", "OpenCode"];
@@ -230,6 +237,45 @@ async function runDiagnostics(preferences: Preferences): Promise<Check[]> {
       }
     }
   }
+
+  const usageLoaders: Array<{
+    group: Exclude<DiagnosticGroup, "Configuration">;
+    load: () => Promise<AgentUsageReport>;
+  }> = [];
+  if (wantsCodex) {
+    usageLoaders.push({ group: "Codex", load: () => collectCodexUsage(preferences) });
+  }
+  if (isAgentSourceEnabled(preferences, "claude-code")) {
+    usageLoaders.push({
+      group: "Claude Code",
+      load: collectClaudeUsage,
+    });
+  }
+  if (isAgentSourceEnabled(preferences, "opencode")) {
+    usageLoaders.push({
+      group: "OpenCode",
+      load: () => collectOpenCodeUsage(preferences),
+    });
+  }
+  const usageResults = await Promise.allSettled(usageLoaders.map((loader) => loader.load()));
+  usageResults.forEach((result, index) => {
+    const group = usageLoaders[index].group;
+    if (result.status === "rejected") {
+      checks.push(failure(group, "Usage and quota", result.reason));
+      return;
+    }
+    for (const usageGroup of result.value.groups) {
+      checks.push({
+        group,
+        name: usageGroup.title,
+        ok: usageGroup.availability !== "unavailable",
+        warning: usageGroup.availability === "limited",
+        detail: usageGroup.subtitle,
+        metrics: usageGroup.metrics,
+        markdown: usageGroup.markdown,
+      });
+    }
+  });
   return checks;
 }
 
@@ -242,6 +288,11 @@ function report(checks: Check[]): string {
           check.detail,
           check.location ? `Location: ${check.location}` : undefined,
           check.version ? `Version: ${check.version}` : undefined,
+          ...(check.metrics ?? []).map(
+            (metric) =>
+              `${metric.title}: ${metric.value}${metric.detail ? ` (${metric.detail})` : ""}`,
+          ),
+          check.markdown,
         ]
           .filter(Boolean)
           .join("\n")}`,
@@ -250,13 +301,17 @@ function report(checks: Check[]): string {
 }
 
 function checkMarkdown(check: Check): string {
-  return check.ok
-    ? `# ${check.name}\n\nraygent verified this ${check.group} integration successfully.`
-    : `# ${check.name}\n\nraygent could not verify this ${check.group} integration. Review the diagnostic details below.`;
+  const intro = check.ok
+    ? check.warning
+      ? `raygent loaded the values available from ${check.group}, with the limitation described below.`
+      : `raygent loaded this ${check.group} integration successfully.`
+    : `raygent could not verify this ${check.group} integration. Review the diagnostic details below.`;
+  return [`# ${check.name}`, intro, check.markdown].filter(Boolean).join("\n\n");
 }
 
 function CheckDetail(props: { check: Check }) {
   const check = props.check;
+  const warning = check.ok && check.warning;
   return (
     <List.Item.Detail
       markdown={checkMarkdown(check)}
@@ -264,8 +319,8 @@ function CheckDetail(props: { check: Check }) {
         <List.Item.Detail.Metadata>
           <List.Item.Detail.Metadata.TagList title="Status">
             <List.Item.Detail.Metadata.TagList.Item
-              text={check.ok ? "Ready" : "Needs attention"}
-              color={check.ok ? Color.Green : Color.Red}
+              text={warning ? "Limited" : check.ok ? "Ready" : "Needs attention"}
+              color={warning ? Color.Yellow : check.ok ? Color.Green : Color.Red}
             />
           </List.Item.Detail.Metadata.TagList>
           <List.Item.Detail.Metadata.Separator />
@@ -288,8 +343,16 @@ function CheckDetail(props: { check: Check }) {
           <List.Item.Detail.Metadata.Label
             title={check.ok ? "Result" : "Issue"}
             text={check.detail}
-            icon={check.ok ? Icon.CheckCircle : Icon.ExclamationMark}
+            icon={warning ? Icon.Info : check.ok ? Icon.CheckCircle : Icon.ExclamationMark}
           />
+          {check.metrics?.length ? <List.Item.Detail.Metadata.Separator /> : null}
+          {check.metrics?.map((metric, index) => (
+            <List.Item.Detail.Metadata.Label
+              key={`${metric.title}:${index}`}
+              title={metric.title}
+              text={metric.detail ? `${metric.value} · ${metric.detail}` : metric.value}
+            />
+          ))}
         </List.Item.Detail.Metadata>
       }
     />
@@ -299,6 +362,7 @@ function CheckDetail(props: { check: Check }) {
 function OverviewDetail(props: { checks: Check[]; isLoading: boolean }) {
   const passed = props.checks.filter((check) => check.ok).length;
   const failed = props.checks.length - passed;
+  const warnings = props.checks.filter((check) => check.warning).length;
   const waiting = props.isLoading && props.checks.length === 0;
   return (
     <List.Item.Detail
@@ -307,14 +371,20 @@ function OverviewDetail(props: { checks: Check[]; isLoading: boolean }) {
           ? "# Running diagnostics…\n\nChecking each enabled agent integration."
           : failed
             ? `# ${failed} ${failed === 1 ? "issue" : "issues"} found\n\nSelect a failed check to see what raygent could not verify.`
-            : "# All checks passed\n\nEvery enabled agent integration is ready."
+            : warnings
+              ? `# All checks passed with ${warnings} ${warnings === 1 ? "limitation" : "limitations"}\n\nAll available usage and integration values were loaded.`
+              : "# All checks passed\n\nEvery enabled agent integration is ready."
       }
       metadata={
         <List.Item.Detail.Metadata>
           <List.Item.Detail.Metadata.TagList title="Overall status">
             <List.Item.Detail.Metadata.TagList.Item
-              text={waiting ? "Checking" : failed ? "Needs attention" : "Ready"}
-              color={waiting ? Color.Blue : failed ? Color.Red : Color.Green}
+              text={
+                waiting ? "Checking" : failed ? "Needs attention" : warnings ? "Limited" : "Ready"
+              }
+              color={
+                waiting ? Color.Blue : failed ? Color.Red : warnings ? Color.Yellow : Color.Green
+              }
             />
           </List.Item.Detail.Metadata.TagList>
           {!waiting ? (
@@ -329,6 +399,11 @@ function OverviewDetail(props: { checks: Check[]; isLoading: boolean }) {
                 title="Issues"
                 text={String(failed)}
                 icon={failed ? Icon.ExclamationMark : Icon.Circle}
+              />
+              <List.Item.Detail.Metadata.Label
+                title="Limitations"
+                text={String(warnings)}
+                icon={warnings ? Icon.Info : Icon.Circle}
               />
               <List.Item.Detail.Metadata.Label
                 title="Total checks"
@@ -362,6 +437,7 @@ export default function DiagnosticsCommand() {
   const markdown = useMemo(() => report(checks), [checks]);
   const failed = checks.filter((check) => !check.ok).length;
   const passed = checks.length - failed;
+  const warnings = checks.filter((check) => check.warning).length;
   const waiting = isLoading && checks.length === 0;
 
   function actions(check?: Check) {
@@ -404,28 +480,52 @@ export default function DiagnosticsCommand() {
               ? "Running diagnostics…"
               : failed
                 ? `${failed} ${failed === 1 ? "issue" : "issues"} found`
-                : "All checks passed"
+                : warnings
+                  ? `Ready with ${warnings} ${warnings === 1 ? "limitation" : "limitations"}`
+                  : "All checks passed"
           }
           subtitle={
             waiting
               ? "Checking enabled agent integrations"
               : failed
                 ? "Review the checks that need attention"
-                : "Enabled agents are ready"
+                : warnings
+                  ? "Available values loaded; review provider limitations"
+                  : "Enabled agents are ready"
           }
           icon={{
             source: waiting
               ? Icon.CircleProgress
               : failed
                 ? Icon.ExclamationMark
-                : Icon.CheckCircle,
-            tintColor: waiting ? Color.Blue : failed ? Color.Red : Color.Green,
+                : warnings
+                  ? Icon.Info
+                  : Icon.CheckCircle,
+            tintColor: waiting
+              ? Color.Blue
+              : failed
+                ? Color.Red
+                : warnings
+                  ? Color.Yellow
+                  : Color.Green,
           }}
           accessories={[
             {
               tag: {
-                value: waiting ? "Checking" : failed ? "Needs attention" : "Ready",
-                color: waiting ? Color.Blue : failed ? Color.Red : Color.Green,
+                value: waiting
+                  ? "Checking"
+                  : failed
+                    ? "Needs attention"
+                    : warnings
+                      ? "Limited"
+                      : "Ready",
+                color: waiting
+                  ? Color.Blue
+                  : failed
+                    ? Color.Red
+                    : warnings
+                      ? Color.Yellow
+                      : Color.Green,
               },
             },
           ]}
@@ -449,16 +549,30 @@ export default function DiagnosticsCommand() {
                 id={`${group}:${check.name}`}
                 title={check.name}
                 subtitle={check.version ?? check.location ?? check.detail}
-                keywords={[check.group, check.detail, check.location ?? "", check.version ?? ""]}
+                keywords={[
+                  check.group,
+                  check.detail,
+                  check.location ?? "",
+                  check.version ?? "",
+                  ...(check.metrics ?? []).flatMap((metric) => [
+                    metric.title,
+                    metric.value,
+                    metric.detail ?? "",
+                  ]),
+                ]}
                 icon={{
-                  source: check.ok ? Icon.CheckCircle : Icon.XMarkCircle,
-                  tintColor: check.ok ? Color.Green : Color.Red,
+                  source: check.warning
+                    ? Icon.Info
+                    : check.ok
+                      ? Icon.CheckCircle
+                      : Icon.XMarkCircle,
+                  tintColor: check.warning ? Color.Yellow : check.ok ? Color.Green : Color.Red,
                 }}
                 accessories={[
                   {
                     tag: {
-                      value: check.ok ? "Ready" : "Issue",
-                      color: check.ok ? Color.Green : Color.Red,
+                      value: check.warning ? "Limited" : check.ok ? "Ready" : "Issue",
+                      color: check.warning ? Color.Yellow : check.ok ? Color.Green : Color.Red,
                     },
                   },
                 ]}

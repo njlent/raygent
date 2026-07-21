@@ -65,6 +65,14 @@
       "mode": "view"
     },
     {
+      "name": "usage",
+      "title": "raygent usage",
+      "subtitle": "Agent quota and usage",
+      "description": "Inspect Codex, Claude Code, and OpenCode quota and usage values",
+      "icon": "raygent.png",
+      "mode": "view"
+    },
+    {
       "name": "diagnostics",
       "title": "raygent Diagnostics",
       "subtitle": "Check local agent connections",

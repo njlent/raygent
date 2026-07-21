@@ -34,6 +34,7 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 - Stream Claude Code and OpenCode turns started by raygent, and continue their idle sessions using persisted session IDs.
 - Resume Codex CLI, Claude Code, and OpenCode in Terminal on macOS or PowerShell on Windows. If a live session already has a terminal, raygent focuses that window instead of opening a duplicate.
 - Open Codex threads and OpenCode projects in their desktop apps, with the Codex app-server providing history and fallback control for threads not owned by the desktop app.
+- Inspect quota and usage in **raygent usage**: a per-agent dashboard with CodexBar-style quota bars and recent activity charts, live Codex account limits and token activity, local Claude Code token totals with last-observed plan windows, and OpenCode session, model, token, cache, and cost totals. The same complete values are included in diagnostics.
 - Export transcripts, build focused cross-agent handoffs, and run diagnostics for executables, desktop apps, local history, app-server, and desktop IPC connections.
 
 ## Requirements
@@ -86,6 +87,8 @@ raygent uses four local transports:
 - **Codex desktop IPC** attaches as a follower to threads currently owned by the desktop app. It receives snapshots and patches, then routes steering, interruption, approvals, and user input back to the owner through a user-owned Unix socket on macOS or a local named pipe on Windows.
 - **Claude Code JSONL history** provides local session discovery, titles, chat messages, models, hidden tool activity, and Edit/Write file totals. An incremental cache and recursive file watcher avoid rescanning unchanged histories. Idle sessions resume through the installed Claude Code CLI.
 - **OpenCode CLI and SQLite history** use the documented `db`, `export`, `models`, and JSON `run` commands for all-project discovery, conversations, active-state hints, activity, file totals, streaming, replies, interruption, and Terminal resume. OpenCode Desktop and CLI share this local history; native deep links open the corresponding project or a prefilled new-session draft in the app.
+
+Usage collection does not read or store agent credentials. Codex account values are requested through the locally authenticated app-server; Claude Code and OpenCode totals come from their local histories. Claude quota is cached only when Claude Code emits a rate-limit event during a turn started through raygent, and OpenCode provider quotas remain provider-specific.
 
 The desktop IPC bridge is deliberately isolated in [`src/codex/desktop-ipc-client.ts`](src/codex/desktop-ipc-client.ts). It verifies Unix-socket ownership on macOS and connects to Codex's OS-protected local named pipe on Windows. No account tokens or credentials are read, stored, or forwarded.
 
