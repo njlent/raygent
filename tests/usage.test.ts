@@ -4,6 +4,7 @@ import test from "node:test";
 import { usageDashboardMarkdown } from "../src/agents/usage-dashboard";
 import { formatDurationMinutes, usageReportMarkdown } from "../src/agents/usage";
 import { parseClaudeRateLimitEvent } from "../src/claude/quota-types";
+import { claudeOAuthUsageToRateLimits, fetchClaudeOAuthUsage } from "../src/claude/oauth-usage";
 import { summarizeClaudeUsageRecords } from "../src/claude/usage";
 import { AppServerClient } from "../src/codex/app-server-client";
 import { codexUsageReportFromClient } from "../src/codex/usage";
@@ -119,6 +120,61 @@ test("parses Claude quota events emitted by stream-json", () => {
       overageDisabledReason: undefined,
     },
   );
+});
+
+test("maps live Claude account limits including model-scoped weekly quota", () => {
+  const cache = claudeOAuthUsageToRateLimits(
+    {
+      limits: [
+        {
+          kind: "session",
+          percent: 17,
+          severity: "normal",
+          resets_at: "2026-07-21T18:59:59.000Z",
+          is_active: true,
+        },
+        {
+          kind: "weekly_all",
+          percent: 3,
+          severity: "normal",
+          resets_at: "2026-07-23T17:59:59.000Z",
+        },
+        {
+          kind: "weekly_scoped",
+          percent: 6,
+          severity: "normal",
+          resets_at: "2026-07-23T17:59:59.000Z",
+          scope: { model: { display_name: "Fable" } },
+        },
+      ],
+    },
+    123,
+  );
+
+  assert.equal(cache.updatedAt, 123);
+  assert.equal(cache.windows.session.displayName, "Session");
+  assert.equal(cache.windows.session.utilization, 0.17);
+  assert.equal(cache.windows.weekly_all.displayName, "Weekly");
+  assert.equal(cache.windows["weekly_scoped:fable"].displayName, "Fable only");
+  assert.equal(cache.windows["weekly_scoped:fable"].utilization, 0.06);
+});
+
+test("reads Claude usage with an existing OAuth credential", async () => {
+  let authorization = "";
+  const usage = await fetchClaudeOAuthUsage({
+    credentials: { accessToken: "test-token" },
+    fetcher: async (_input, init) => {
+      authorization = init.headers.Authorization;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ five_hour: { utilization: 17 } }),
+      };
+    },
+  });
+
+  assert.equal(authorization, "Bearer test-token");
+  assert.equal(usage.five_hour?.utilization, 17);
 });
 
 test("renders all Codex quota and account usage values", async () => {

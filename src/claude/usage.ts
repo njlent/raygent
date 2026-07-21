@@ -12,6 +12,11 @@ import {
   type UsageMetric,
 } from "../agents/usage";
 import { claudeProjectsDir } from "./history";
+import {
+  claudeOAuthUsageToRateLimits,
+  fetchClaudeOAuthUsage,
+  type ClaudeOAuthUsage,
+} from "./oauth-usage";
 import type { ClaudeRateLimitCache } from "./quota";
 
 type ClaudeTokenUsage = {
@@ -169,26 +174,103 @@ export async function collectClaudeLocalUsage(): Promise<ClaudeUsageSummary> {
   return accumulator.finish();
 }
 
-function quotaGroup(cache: ClaudeRateLimitCache | null): AgentUsageReport["groups"][number] {
+function claudeMoney(value: number, currency = "USD", decimalPlaces = 2): string {
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency,
+    minimumFractionDigits: decimalPlaces,
+    maximumFractionDigits: decimalPlaces,
+  }).format(value);
+}
+
+function accountMetrics(usage: ClaudeOAuthUsage | null): UsageMetric[] {
+  if (!usage) return [];
+  const extra = usage.extra_usage;
+  const spend = usage.spend;
+  const currency = extra?.currency || spend?.used?.currency || "USD";
+  const decimals = extra?.decimal_places ?? spend?.used?.exponent ?? 2;
+  const metrics: UsageMetric[] = [];
+  if (typeof extra?.is_enabled === "boolean" || typeof spend?.enabled === "boolean") {
+    const enabled = extra?.is_enabled ?? spend?.enabled;
+    metrics.push({
+      title: "Extra usage",
+      value: enabled ? "Enabled" : "Disabled",
+      detail: extra?.disabled_reason || spend?.disabled_reason || undefined,
+    });
+  }
+  if (typeof extra?.used_credits === "number") {
+    metrics.push({
+      title: "Extra usage spent",
+      value: claudeMoney(extra.used_credits, currency, decimals),
+    });
+  } else if (typeof spend?.used?.amount_minor === "number") {
+    metrics.push({
+      title: "Extra usage spent",
+      value: claudeMoney(
+        spend.used.amount_minor / 10 ** (spend.used.exponent ?? 2),
+        spend.used.currency || currency,
+        spend.used.exponent ?? decimals,
+      ),
+    });
+  }
+  if (typeof extra?.monthly_limit === "number") {
+    metrics.push({
+      title: "Extra usage monthly limit",
+      value: claudeMoney(extra.monthly_limit, currency, decimals),
+    });
+  } else if (typeof spend?.limit?.amount_minor === "number") {
+    metrics.push({
+      title: "Extra usage limit",
+      value: claudeMoney(
+        spend.limit.amount_minor / 10 ** (spend.limit.exponent ?? 2),
+        spend.limit.currency || currency,
+        spend.limit.exponent ?? decimals,
+      ),
+    });
+  }
+  if (typeof usage.member_dashboard_available === "boolean") {
+    metrics.push({
+      title: "Member usage dashboard",
+      value: usage.member_dashboard_available ? "Available" : "Unavailable",
+    });
+  }
+  return metrics;
+}
+
+function quotaGroup(
+  cache: ClaudeRateLimitCache | null,
+  liveUsage: ClaudeOAuthUsage | null,
+  liveError?: string,
+): AgentUsageReport["groups"][number] {
   if (!cache || !Object.keys(cache.windows).length) {
     return {
       id: "claude-quota",
       title: "Plan quota",
-      subtitle: "No quota window has been observed in a Raygent-launched Claude turn yet",
+      subtitle: liveError || "Claude did not report a plan quota",
       availability: "limited",
-      metrics: [{ title: "Current quota", value: "Not observed" }],
+      metrics: [{ title: "Current quota", value: "Unavailable", detail: liveError }],
     };
   }
   const metrics: UsageMetric[] = Object.entries(cache.windows).flatMap(([type, window]) => {
     const used = window.utilization === undefined ? undefined : window.utilization * 100;
     return [
       {
-        title: type.replaceAll("_", " "),
+        title: window.displayName || type.replaceAll("_", " "),
         value:
           used === undefined
             ? window.status
             : `${formatPercent(used)} used · ${formatPercent(100 - used)} remaining`,
-        detail: `${window.status} · resets ${formatDateTime(window.resetsAt)}`,
+        detail: [
+          window.severity || window.status,
+          window.isActive === undefined
+            ? undefined
+            : window.isActive
+              ? "active limit"
+              : "inactive limit",
+          `resets ${formatDateTime(window.resetsAt)}`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
         progress:
           used === undefined
             ? undefined
@@ -210,10 +292,13 @@ function quotaGroup(cache: ClaudeRateLimitCache | null): AgentUsageReport["group
         : []),
     ];
   });
+  metrics.push(...accountMetrics(liveUsage));
   return {
     id: "claude-quota",
     title: "Plan quota",
-    subtitle: `Last observed ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(cache.updatedAt))}`,
+    subtitle: liveUsage
+      ? "Live Claude.ai plan usage from the existing Claude Code login"
+      : `Last observed ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(cache.updatedAt))}${liveError ? ` · ${liveError}` : ""}`,
     availability: "available",
     metrics,
   };
@@ -233,8 +318,27 @@ function dailyMarkdown(summary: ClaudeUsageSummary): string | undefined {
 }
 
 export async function collectClaudeUsage(): Promise<AgentUsageReport> {
-  const [summary, quotaModule] = await Promise.all([collectClaudeLocalUsage(), import("./quota")]);
-  const quota = await quotaModule.loadClaudeRateLimits();
+  const [summary, quotaModule, liveUsageResult] = await Promise.all([
+    collectClaudeLocalUsage(),
+    import("./quota"),
+    fetchClaudeOAuthUsage().then(
+      (value) => ({ status: "fulfilled" as const, value }),
+      (reason: unknown) => ({ status: "rejected" as const, reason }),
+    ),
+  ]);
+  let quota = await quotaModule.loadClaudeRateLimits();
+  let liveUsage: ClaudeOAuthUsage | null = null;
+  let liveError: string | undefined;
+  if (liveUsageResult.status === "fulfilled") {
+    liveUsage = liveUsageResult.value;
+    quota = claudeOAuthUsageToRateLimits(liveUsage);
+    await quotaModule.storeClaudeRateLimitCache(quota);
+  } else {
+    liveError =
+      liveUsageResult.reason instanceof Error
+        ? liveUsageResult.reason.message
+        : "Claude live quota is unavailable";
+  }
   const total =
     summary.inputTokens +
     summary.outputTokens +
@@ -261,10 +365,10 @@ export async function collectClaudeUsage(): Promise<AgentUsageReport> {
   return {
     id: "claude",
     title: "Claude Code",
-    subtitle: "Local transcript usage and the latest quota emitted by Claude Code",
+    subtitle: "Live plan quota from the existing Claude Code login and local transcript usage",
     updatedAt: Math.max(summary.updatedAt, quota?.updatedAt ?? 0) || Date.now(),
     groups: [
-      quotaGroup(quota),
+      quotaGroup(quota, liveUsage, liveError),
       {
         id: "claude-local-usage",
         title: "Local usage",

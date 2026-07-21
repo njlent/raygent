@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Added a `raygent usage` dashboard with CodexBar-style quota bars and recent activity charts, live Codex account quota and token activity, deduplicated Claude Code transcript usage and last-observed plan limits, and OpenCode session, model, token, cache, and cost totals; diagnostics now displays the same complete values.
+- Added a `raygent usage` dashboard with CodexBar-style quota bars and recent activity charts, live Codex account quota and token activity, live Claude Code plan limits from the existing local login plus deduplicated transcript usage, and OpenCode session, model, token, cache, and cost totals; diagnostics now displays the same complete values.
 - Fixed Codex desktop diagnostics for Microsoft Store/MSIX installations and treated a successful desktop IPC handshake as authoritative when Windows does not expose the package path.
 - Reworked diagnostics into a native, agent-grouped Raycast list with an overall health summary, status tags, and structured details for each check.
 - Changed the project license from MIT to Apache 2.0.

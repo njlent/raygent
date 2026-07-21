@@ -1,8 +1,11 @@
 export type ClaudeRateLimitInfo = {
   status: "allowed" | "allowed_warning" | "rejected" | string;
   rateLimitType?: string;
+  displayName?: string;
   utilization?: number;
   resetsAt?: number;
+  severity?: string;
+  isActive?: boolean;
   overageStatus?: string;
   overageResetsAt?: number;
   overageDisabledReason?: string;

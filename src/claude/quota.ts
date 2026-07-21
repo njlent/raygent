@@ -36,3 +36,10 @@ export function storeClaudeRateLimit(info: ClaudeRateLimitInfo): Promise<void> {
     });
   return writeQueue;
 }
+
+export function storeClaudeRateLimitCache(cache: ClaudeRateLimitCache): Promise<void> {
+  writeQueue = writeQueue
+    .catch(() => undefined)
+    .then(() => LocalStorage.setItem(STORAGE_KEY, JSON.stringify(cache)));
+  return writeQueue;
+}
