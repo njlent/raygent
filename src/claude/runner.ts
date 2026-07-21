@@ -5,7 +5,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 
 import type { HarnessCapabilities, Preferences } from "../codex/types";
 import type { ClaudeThread } from "./types";
-import { openTerminalCommand } from "../agents/terminal";
+import { focusTerminalForPid, openTerminalCommand } from "../agents/terminal";
 import {
   execExecutable,
   findExecutable,
@@ -13,7 +13,12 @@ import {
   spawnExecutable,
   terminateProcess,
 } from "../agents/platform";
-import { claudeConfigDir, isClaudeSessionLive, setRaygentClaudeRunning } from "./history";
+import {
+  claudeConfigDir,
+  isClaudeSessionLive,
+  liveClaudeSessionPid,
+  setRaygentClaudeRunning,
+} from "./history";
 
 const CLAUDE_CANDIDATES = [
   join(homedir(), ".local", "bin", isWindows ? "claude.exe" : "claude"),
@@ -319,6 +324,8 @@ export async function resumeClaudeInTerminal(
   thread: ClaudeThread,
   preferences: Pick<Preferences, "claudeExecutable">,
 ): Promise<void> {
+  const livePid = await liveClaudeSessionPid(thread.id);
+  if (livePid && (await focusTerminalForPid(livePid))) return;
   const executable = await findClaudeExecutable(preferences.claudeExecutable);
   const configDir = claudeConfigDir();
   await openTerminalCommand(

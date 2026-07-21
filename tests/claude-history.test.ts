@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { claudeFileStats, parseClaudeHistory, renderClaudeActivity } from "../src/claude/history";
+import {
+  claudeFileStats,
+  liveClaudeThreadStatus,
+  parseClaudeHistory,
+  renderClaudeActivity,
+} from "../src/claude/history";
 import type { ClaudeHistoryRecord, ClaudeThread } from "../src/claude/types";
 
 test("parses Claude history into newest-first chat with hidden tools", () => {
@@ -89,6 +94,7 @@ test("bounds Claude activity reports to recent events", () => {
     createdAt: 1,
     updatedAt: 2,
     status: { type: "idle" },
+    openElsewhere: false,
     messages: [],
     activities: Array.from({ length: 250 }, (_, index) => ({
       turnId: `turn-${index}`,
@@ -480,4 +486,52 @@ test("keeps Claude sidechain messages out of the main conversation", () => {
     thread.messages.map((message) => message.text),
     ["Main response", "Main prompt"],
   );
+});
+
+test("maps live session status onto thread status", () => {
+  assert.deepEqual(liveClaudeThreadStatus(undefined), { type: "idle" });
+  assert.deepEqual(liveClaudeThreadStatus(false), { type: "idle" });
+  assert.deepEqual(liveClaudeThreadStatus(true), { type: "active", activeFlags: [] });
+  assert.deepEqual(liveClaudeThreadStatus({ status: "busy" }), {
+    type: "active",
+    activeFlags: [],
+  });
+  assert.deepEqual(liveClaudeThreadStatus({ status: "compacting" }), {
+    type: "active",
+    activeFlags: [],
+  });
+  assert.deepEqual(liveClaudeThreadStatus({ status: "waiting" }), {
+    type: "active",
+    activeFlags: ["waitingOnUserInput"],
+  });
+  assert.deepEqual(liveClaudeThreadStatus({ status: "idle" }), { type: "idle" });
+  assert.deepEqual(liveClaudeThreadStatus({ status: undefined }), {
+    type: "active",
+    activeFlags: [],
+  });
+});
+
+test("shows a live session resting at the prompt as ready, not working", () => {
+  const records: ClaudeHistoryRecord[] = [
+    {
+      type: "user",
+      sessionId: "session-live-idle",
+      uuid: "user-1",
+      cwd: "/tmp/project",
+      timestamp: "2026-07-18T10:00:00Z",
+      message: { role: "user", content: "Hello" },
+    },
+  ];
+
+  const openIdle = parseClaudeHistory(records, "/tmp/live-idle.jsonl", 1, { status: "idle" });
+  assert.deepEqual(openIdle.status, { type: "idle" });
+  assert.equal(openIdle.openElsewhere, true);
+
+  const openBusy = parseClaudeHistory(records, "/tmp/live-idle.jsonl", 1, { status: "busy" });
+  assert.deepEqual(openBusy.status, { type: "active", activeFlags: [] });
+  assert.equal(openBusy.openElsewhere, true);
+
+  const closed = parseClaudeHistory(records, "/tmp/live-idle.jsonl", 1);
+  assert.deepEqual(closed.status, { type: "idle" });
+  assert.equal(closed.openElsewhere, false);
 });

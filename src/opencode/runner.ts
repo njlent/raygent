@@ -5,7 +5,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { stat } from "node:fs/promises";
 
 import type { HarnessCapabilities, Preferences } from "../codex/types";
-import { openTerminalCommand } from "../agents/terminal";
+import { findAgentProcessId, focusTerminalForPid, openTerminalCommand } from "../agents/terminal";
 import {
   execExecutable,
   findExecutable,
@@ -390,6 +390,8 @@ export async function resumeOpenCodeInTerminal(
   thread: OpenCodeThread,
   preferences: Pick<Preferences, "opencodeExecutable">,
 ): Promise<void> {
+  const livePid = await findAgentProcessId(["opencode", thread.id]);
+  if (livePid && (await focusTerminalForPid(livePid))) return;
   const executable = await findOpenCodeExecutable(preferences.opencodeExecutable);
   await openTerminalCommand(executable, ["--session", thread.id], thread.cwd);
 }

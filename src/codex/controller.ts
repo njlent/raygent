@@ -16,7 +16,7 @@ import {
   getAppServer,
 } from "./app-server-client";
 import { DesktopIpcClient, getDesktopIpc } from "./desktop-ipc-client";
-import { openTerminalCommand } from "../agents/terminal";
+import { findAgentProcessId, focusTerminalForPid, openTerminalCommand } from "../agents/terminal";
 import { extname } from "node:path";
 import { projectName } from "../agents/platform";
 
@@ -188,6 +188,8 @@ export async function resumeCodexInTerminal(
   thread: CodexThread,
   preferences: Pick<Preferences, "codexExecutable">,
 ): Promise<void> {
+  const livePid = await findAgentProcessId(["codex", thread.id]);
+  if (livePid && (await focusTerminalForPid(livePid))) return;
   const executable = await findCodexExecutable(preferences.codexExecutable);
   await openTerminalCommand(executable, ["resume", thread.id], thread.cwd);
 }
