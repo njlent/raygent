@@ -125,7 +125,7 @@ export function usageDashboardMarkdown(
   const quotaGroups = report.groups.filter((group) => group.id.endsWith("-quota"));
   const usageGroups = report.groups.filter((group) => !group.id.endsWith("-quota"));
   return [
-    [`### ${report.title}`, `Updated ${relativeTime(report.updatedAt, now)}`].join("  \n"),
+    `### ${report.title} · Updated ${relativeTime(report.updatedAt, now)}`,
     ...quotaGroups.map((group) => quotaMarkdown(report, group, visuals, now)),
     ...usageGroups.map((group) => groupMarkdown(report, group, visuals)),
   ].join("\n\n---\n\n");
