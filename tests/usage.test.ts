@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { usageDashboardMarkdown } from "../src/agents/usage-dashboard";
-import { usageVisualDimensions, usageVisualMarkdown } from "../src/agents/usage-visual-types";
+import {
+  usageVisualDimensions,
+  usageVisualDisplayDimensions,
+  usageVisualMarkdown,
+} from "../src/agents/usage-visual-types";
 import { formatDurationMinutes, usageReportMarkdown } from "../src/agents/usage";
 import { parseClaudeRateLimitEvent } from "../src/claude/quota-types";
 import {
@@ -48,10 +53,12 @@ test("reads Claude OAuth credentials from the current macOS keychain service", a
   assert.equal(credentials.accessToken, "fixture");
 });
 
-test("renders usage visuals at the full dashboard canvas width", () => {
+test("renders usage visuals at a platform-appropriate dashboard width", () => {
+  const windowsDimensions = usageVisualDisplayDimensions("win32");
   const markdown = usageVisualMarkdown(
     "/tmp/usage bar.svg",
-    usageVisualDimensions.progressHeight,
+    windowsDimensions.width,
+    windowsDimensions.progressHeight,
     "75% remaining",
     "abc123",
   );
@@ -61,10 +68,17 @@ test("renders usage visuals at the full dashboard canvas width", () => {
     progressHeight: 20,
     seriesHeight: 180,
   });
-  assert.equal(
-    markdown,
-    "![75% remaining](file:///tmp/usage%20bar.svg?raycast-width=1200&raycast-height=20&v=abc123)",
-  );
+  assert.deepEqual(windowsDimensions, {
+    width: 420,
+    progressHeight: 7,
+    seriesHeight: 64,
+  });
+  assert.deepEqual(usageVisualDisplayDimensions("darwin"), usageVisualDimensions);
+  const expectedDestination = pathToFileURL("/tmp/usage bar.svg");
+  expectedDestination.searchParams.set("raycast-width", "420");
+  expectedDestination.searchParams.set("raycast-height", "7");
+  expectedDestination.searchParams.set("v", "abc123");
+  assert.equal(markdown, `![75% remaining](${expectedDestination.href})`);
 });
 
 test("renders quota bars and recent activity as an agent dashboard", () => {

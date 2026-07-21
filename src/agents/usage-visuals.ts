@@ -8,6 +8,7 @@ import type { AgentUsageReport } from "./usage";
 import {
   progressVisualKey,
   seriesVisualKey,
+  usageVisualDisplayDimensions,
   usageVisualDimensions,
   usageVisualMarkdown,
   type UsageVisuals,
@@ -73,6 +74,7 @@ export async function createUsageVisuals(reports: AgentUsageReport[]): Promise<U
   await mkdir(directory, { recursive: true });
   const visuals: UsageVisuals = { progress: {}, series: {} };
   const writes: Promise<void>[] = [];
+  const displayDimensions = usageVisualDisplayDimensions();
 
   for (const report of reports) {
     const color = agentColors[report.id][environment.appearance];
@@ -85,7 +87,8 @@ export async function createUsageVisuals(reports: AgentUsageReport[]): Promise<U
         writes.push(writeFile(path, svg, "utf8"));
         visuals.progress[key] = usageVisualMarkdown(
           path,
-          usageVisualDimensions.progressHeight,
+          displayDimensions.width,
+          displayDimensions.progressHeight,
           `${metric.progress.remainingPercent}% remaining`,
           visualVersion(svg),
         );
@@ -100,7 +103,8 @@ export async function createUsageVisuals(reports: AgentUsageReport[]): Promise<U
         writes.push(writeFile(path, svg, "utf8"));
         visuals.series[key] = usageVisualMarkdown(
           path,
-          usageVisualDimensions.seriesHeight,
+          displayDimensions.width,
+          displayDimensions.seriesHeight,
           `${group.title} activity chart`,
           visualVersion(svg),
         );
