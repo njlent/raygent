@@ -81,8 +81,8 @@ export async function createUsageVisuals(reports: AgentUsageReport[]): Promise<U
         writes.push(writeFile(path, progressSvg(metric.progress.remainingPercent, color), "utf8"));
         visuals.progress[key] = markdownImage(
           path,
-          560,
-          11,
+          420,
+          7,
           `${metric.progress.remainingPercent}% remaining`,
         );
       });
@@ -99,7 +99,7 @@ export async function createUsageVisuals(reports: AgentUsageReport[]): Promise<U
             "utf8",
           ),
         );
-        visuals.series[key] = markdownImage(path, 560, 103, `${group.title} activity chart`);
+        visuals.series[key] = markdownImage(path, 420, 64, `${group.title} activity chart`);
       }
     }
   }

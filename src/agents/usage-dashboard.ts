@@ -30,26 +30,16 @@ function fallbackProgress(metric: UsageMetric): string {
   return `\`${"█".repeat(filled)}${"░".repeat(20 - filled)}\``;
 }
 
-function statTables(metrics: UsageMetric[]): string {
-  const sections: string[] = [];
+function statLines(metrics: UsageMetric[]): string {
+  const lines: string[] = [];
   for (let index = 0; index < metrics.length; index += 2) {
     const left = metrics[index];
     const right = metrics[index + 1];
-    if (!right) {
-      sections.push(
-        [`| ${clean(left.title)} |`, "| --- |", `| **${clean(left.value)}** |`].join("\n"),
-      );
-      continue;
-    }
-    sections.push(
-      [
-        `| ${clean(left.title)} | ${clean(right.title)} |`,
-        "| --- | --- |",
-        `| **${clean(left.value)}** | **${clean(right.value)}** |`,
-      ].join("\n"),
+    lines.push(
+      `**${clean(left.title)}:** ${clean(left.value)}${right ? ` · **${clean(right.title)}:** ${clean(right.value)}` : ""}`,
     );
   }
-  return sections.join("\n\n");
+  return lines.join("  \n");
 }
 
 function quotaMarkdown(
@@ -62,7 +52,7 @@ function quotaMarkdown(
     .map((metric, index) => ({ metric, index }))
     .filter(({ metric }) => metric.progress);
   const otherMetrics = group.metrics.filter((metric) => !metric.progress);
-  const content: string[] = [`## ${group.title}`];
+  const content: string[] = [`**${group.title}**`];
 
   if (!progressMetrics.length) content.push(group.subtitle);
   for (const { metric, index } of progressMetrics) {
@@ -72,12 +62,14 @@ function quotaMarkdown(
       ? `Resets ${relativeTime(progress.resetsAt * 1_000, now)}`
       : "Reset time not reported";
     content.push(
-      `### ${metric.title}`,
-      visual ?? fallbackProgress(metric),
-      `**${Math.round(progress.remainingPercent)}% left** · ${Math.round(progress.usedPercent)}% used  \n${reset}`,
+      [
+        `**${metric.title}**`,
+        visual ?? fallbackProgress(metric),
+        `**${Math.round(progress.remainingPercent)}% left** · ${Math.round(progress.usedPercent)}% used · ${reset}`,
+      ].join("\n\n"),
     );
   }
-  if (otherMetrics.length) content.push(statTables(otherMetrics));
+  if (otherMetrics.length) content.push(statLines(otherMetrics));
   return content.join("\n\n");
 }
 
@@ -93,16 +85,21 @@ function groupMarkdown(
   group: AgentUsageReport["groups"][number],
   visuals: UsageVisuals,
 ): string {
-  const content = [`## ${group.title}`, group.subtitle];
+  const content = [
+    `**${group.title}**`,
+    ...(group.availability === "available" ? [] : [group.subtitle]),
+  ];
   if (group.id.endsWith("-models")) {
     content.push(
-      ...group.metrics.map(
-        (metric) =>
-          `**${metric.title}**  \n${metric.value}${metric.detail ? ` · ${metric.detail}` : ""}`,
-      ),
+      group.metrics
+        .map(
+          (metric) =>
+            `- **${metric.title}:** ${metric.value}${metric.detail ? ` · ${metric.detail}` : ""}`,
+        )
+        .join("\n"),
     );
   } else if (group.metrics.length) {
-    content.push(statTables(group.metrics));
+    content.push(statLines(group.metrics));
   }
 
   if (group.series?.length) {
@@ -110,9 +107,11 @@ function groupMarkdown(
     const visual = visuals.series[seriesVisualKey(report.id, group.id)];
     const peak = Math.max(...recent.map((point) => point.value));
     content.push(
-      "### Recent activity",
-      visual ?? seriesFallback(recent.map((point) => point.value)),
-      `${recent[0].label} – ${recent.at(-1)!.label} · Peak **${formatCompact(peak)}**`,
+      [
+        "**Recent activity**",
+        visual ?? seriesFallback(recent.map((point) => point.value)),
+        `${recent[0].label} – ${recent.at(-1)!.label} · Peak **${formatCompact(peak)}**`,
+      ].join("\n\n"),
     );
   }
   return content.filter(Boolean).join("\n\n");
@@ -126,10 +125,7 @@ export function usageDashboardMarkdown(
   const quotaGroups = report.groups.filter((group) => group.id.endsWith("-quota"));
   const usageGroups = report.groups.filter((group) => !group.id.endsWith("-quota"));
   return [
-    [
-      `# ${report.title}`,
-      `Updated ${relativeTime(report.updatedAt, now)} · ${report.subtitle}`,
-    ].join("\n\n"),
+    [`### ${report.title}`, `Updated ${relativeTime(report.updatedAt, now)}`].join("  \n"),
     ...quotaGroups.map((group) => quotaMarkdown(report, group, visuals, now)),
     ...usageGroups.map((group) => groupMarkdown(report, group, visuals)),
   ].join("\n\n---\n\n");
