@@ -388,14 +388,14 @@ type ClaudeSession = {
   procStart?: string;
 };
 
-async function liveClaudeSessionIds(): Promise<Set<string>> {
+async function liveClaudeSessions(): Promise<Map<string, number>> {
   let names: string[];
   try {
     names = await readdir(CLAUDE_SESSIONS);
   } catch {
-    return new Set();
+    return new Map();
   }
-  const active = new Set<string>();
+  const active = new Map<string, number>();
   await Promise.all(
     names
       .filter((name) => name.endsWith(".json"))
@@ -408,9 +408,11 @@ async function liveClaudeSessionIds(): Promise<Set<string>> {
           if (!session.procStart || isWindows) {
             try {
               process.kill(session.pid, 0);
-              active.add(session.sessionId);
+              active.set(session.sessionId, session.pid);
             } catch (cause) {
-              if ((cause as NodeJS.ErrnoException).code === "EPERM") active.add(session.sessionId);
+              if ((cause as NodeJS.ErrnoException).code === "EPERM") {
+                active.set(session.sessionId, session.pid);
+              }
             }
             return;
           }
@@ -420,13 +422,23 @@ async function liveClaudeSessionIds(): Promise<Set<string>> {
             "-o",
             "lstart=",
           ]);
-          if (stdout.trim() === session.procStart.trim()) active.add(session.sessionId);
+          if (stdout.trim() === session.procStart.trim()) {
+            active.set(session.sessionId, session.pid);
+          }
         } catch {
           // Stale or concurrently removed session record.
         }
       }),
   );
   return active;
+}
+
+async function liveClaudeSessionIds(): Promise<Set<string>> {
+  return new Set((await liveClaudeSessions()).keys());
+}
+
+export async function liveClaudeSessionPid(sessionId: string): Promise<number | undefined> {
+  return (await liveClaudeSessions()).get(sessionId);
 }
 
 async function readRecentRecords(filePath: string, size: number): Promise<ClaudeHistoryRecord[]> {

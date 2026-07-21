@@ -51,6 +51,7 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 - Fall back to the Codex app-server for history and threads not currently owned by the desktop app.
 - Open an OpenCode session's project in the desktop app through its native deep link.
 - Resume Codex CLI, Claude Code, and OpenCode sessions in Terminal on macOS or Windows Terminal/PowerShell on Windows.
+- Jump to the terminal window already hosting a live session instead of opening a duplicate — by tty tab matching in Terminal/iTerm2 on macOS and console-window focus on Windows.
 - Send prompts to idle Claude Code and OpenCode sessions from Raycast using their persisted session IDs.
 
 ## Requirements
