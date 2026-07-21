@@ -39,7 +39,7 @@ Use this checklist before the first Raycast Store submission and for every later
 - [x] `npm run build`
 - [x] `npm run lint`
 - [x] 512 x 512 PNG Store icon
-- [x] MIT license
+- [x] Apache 2.0 license
 - [x] Valid Store categories
 - [x] Committed `package-lock.json`
 - [x] Current Raycast API dependency
