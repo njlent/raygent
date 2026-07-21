@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Added a `raygent usage` dashboard with CodexBar-style quota bars and recent activity charts, live Codex account quota and token activity, live Claude Code plan limits from the existing local login plus deduplicated transcript usage, and OpenCode session, model, token, cache, and cost totals; diagnostics now displays the same complete values.
+- Fixed usage dashboard bars and activity charts to use platform-appropriate detail-pane dimensions, with compact Windows visuals, full-width macOS visuals, and cache-busted refreshes.
+- Tightened vertical spacing above and below usage quota bars.
+- Fixed Claude plan quota collection on macOS by reading Claude Code's current OAuth Keychain service.
 - Fixed Codex desktop diagnostics for Microsoft Store/MSIX installations and treated a successful desktop IPC handshake as authoritative when Windows does not expose the package path.
 - Reworked diagnostics into a native, agent-grouped Raycast list with an overall health summary, status tags, and structured details for each check.
 - Changed the project license from MIT to Apache 2.0.

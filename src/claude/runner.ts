@@ -5,6 +5,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 
 import type { HarnessCapabilities, Preferences } from "../codex/types";
 import type { ClaudeThread } from "./types";
+import { parseClaudeRateLimitEvent, type ClaudeRateLimitInfo } from "./quota-types";
 import { focusTerminalForPid, openTerminalCommand } from "../agents/terminal";
 import {
   execExecutable,
@@ -53,8 +54,10 @@ const startingRuns = new Map<string, Promise<ClaudeRun>>();
 export function parseClaudeStreamLine(
   line: string,
   partial: string,
-): { partial: string; text?: string } {
+): { partial: string; text?: string; rateLimit?: ClaudeRateLimitInfo } {
   const event = JSON.parse(line) as Record<string, unknown>;
+  const rateLimit = parseClaudeRateLimitEvent(event);
+  if (rateLimit) return { partial, rateLimit };
   if (event.type === "stream_event" && event.event && typeof event.event === "object") {
     const streamEvent = event.event as Record<string, unknown>;
     const delta = streamEvent.delta as Record<string, unknown> | undefined;
@@ -210,6 +213,11 @@ async function launchClaudeRun(params: {
           const next = parseClaudeStreamLine(line, partial);
           partial = next.partial;
           if (next.text) publish(next.text);
+          if (next.rateLimit) {
+            void import("./quota").then(({ storeClaudeRateLimit }) =>
+              storeClaudeRateLimit(next.rateLimit!).catch(() => undefined),
+            );
+          }
         } catch {
           // Ignore a concurrently written partial JSON line.
         }

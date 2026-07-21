@@ -40,6 +40,55 @@ export type CodexModelInfo = {
   isDefault: boolean;
 };
 
+export type CodexRateLimitWindow = {
+  usedPercent: number;
+  windowDurationMins?: number | null;
+  resetsAt?: number | null;
+};
+
+export type CodexRateLimitSnapshot = {
+  limitId?: string | null;
+  limitName?: string | null;
+  planType?: string | null;
+  primary?: CodexRateLimitWindow | null;
+  secondary?: CodexRateLimitWindow | null;
+  credits?: { hasCredits: boolean; unlimited: boolean; balance?: string | null } | null;
+  individualLimit?: {
+    limit: string;
+    used: string;
+    remainingPercent: number;
+    resetsAt: number;
+  } | null;
+  rateLimitReachedType?: string | null;
+};
+
+export type CodexRateLimitsResponse = {
+  rateLimits: CodexRateLimitSnapshot;
+  rateLimitsByLimitId?: Record<string, CodexRateLimitSnapshot> | null;
+  rateLimitResetCredits?: {
+    availableCount: number;
+    credits?: Array<{
+      id: string;
+      status: string;
+      grantedAt: number;
+      expiresAt?: number | null;
+      title?: string | null;
+      description?: string | null;
+    }> | null;
+  } | null;
+};
+
+export type CodexAccountUsageResponse = {
+  summary: {
+    lifetimeTokens?: number | null;
+    peakDailyTokens?: number | null;
+    longestRunningTurnSec?: number | null;
+    currentStreakDays?: number | null;
+    longestStreakDays?: number | null;
+  };
+  dailyUsageBuckets?: Array<{ startDate: string; tokens: number }> | null;
+};
+
 type CodexPermissionProfileInfo = {
   id: string;
   description: string | null;
@@ -395,6 +444,14 @@ export class AppServerClient extends EventEmitter {
       cursor = response.nextCursor;
     } while (cursor);
     return profiles;
+  }
+
+  async readAccountRateLimits(): Promise<CodexRateLimitsResponse> {
+    return this.request<CodexRateLimitsResponse>("account/rateLimits/read");
+  }
+
+  async readAccountUsage(): Promise<CodexAccountUsageResponse> {
+    return this.request<CodexAccountUsageResponse>("account/usage/read");
   }
 
   private async startTurn(threadId: string, input: UserInput[], effort?: string): Promise<void> {
