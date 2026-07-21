@@ -63,6 +63,14 @@ type UsageFetch = (
   init: { headers: Record<string, string>; method: "GET" },
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
+type CredentialReadOptions = {
+  homeDirectory?: string;
+  macOS?: boolean;
+  username?: string;
+  readCredentialFile?: (path: string) => Promise<string>;
+  readKeychain?: (args: string[]) => Promise<{ stdout: string }>;
+};
+
 function credentialDocument(value: string): ClaudeCredentialDocument | null {
   try {
     const parsed = JSON.parse(value) as ClaudeCredentialDocument;
@@ -72,23 +80,34 @@ function credentialDocument(value: string): ClaudeCredentialDocument | null {
   }
 }
 
-async function readClaudeCredentials(): Promise<ClaudeOAuthCredentials> {
+export async function readClaudeCredentials(
+  options: CredentialReadOptions = {},
+): Promise<ClaudeOAuthCredentials> {
+  const readCredentialFile = options.readCredentialFile ?? ((path) => readFile(path, "utf8"));
   try {
     const stored = credentialDocument(
-      await readFile(join(homedir(), ".claude", ".credentials.json"), "utf8"),
+      await readCredentialFile(
+        join(options.homeDirectory ?? homedir(), ".claude", ".credentials.json"),
+      ),
     );
     if (stored?.claudeAiOauth) return stored.claudeAiOauth;
   } catch {
     // Claude Code uses the macOS keychain instead of a file on some installations.
   }
 
-  if (isMacOS) {
+  if (options.macOS ?? isMacOS) {
     try {
-      const { stdout } = await execExecutable(
-        "/usr/bin/security",
-        ["find-generic-password", "-a", userInfo().username, "-w", "-s", "Claude Code"],
-        { timeout: 5_000 },
-      );
+      const args = [
+        "find-generic-password",
+        "-a",
+        options.username ?? process.env.USER ?? userInfo().username,
+        "-w",
+        "-s",
+        "Claude Code-credentials",
+      ];
+      const { stdout } = options.readKeychain
+        ? await options.readKeychain(args)
+        : await execExecutable("/usr/bin/security", args, { timeout: 5_000 });
       const stored = credentialDocument(stdout.trim());
       if (stored?.claudeAiOauth) return stored.claudeAiOauth;
     } catch {

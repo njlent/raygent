@@ -5,7 +5,11 @@ import { usageDashboardMarkdown } from "../src/agents/usage-dashboard";
 import { usageVisualDimensions, usageVisualMarkdown } from "../src/agents/usage-visual-types";
 import { formatDurationMinutes, usageReportMarkdown } from "../src/agents/usage";
 import { parseClaudeRateLimitEvent } from "../src/claude/quota-types";
-import { claudeOAuthUsageToRateLimits, fetchClaudeOAuthUsage } from "../src/claude/oauth-usage";
+import {
+  claudeOAuthUsageToRateLimits,
+  fetchClaudeOAuthUsage,
+  readClaudeCredentials,
+} from "../src/claude/oauth-usage";
 import { summarizeClaudeUsageRecords } from "../src/claude/usage";
 import { AppServerClient } from "../src/codex/app-server-client";
 import { codexUsageReportFromClient } from "../src/codex/usage";
@@ -14,6 +18,34 @@ test("formats common quota windows", () => {
   assert.equal(formatDurationMinutes(300), "5 hours");
   assert.equal(formatDurationMinutes(10_080), "1 week");
   assert.equal(formatDurationMinutes(20_160), "2 weeks");
+});
+
+test("reads Claude OAuth credentials from the current macOS keychain service", async () => {
+  let keychainArgs: string[] = [];
+  const credentials = await readClaudeCredentials({
+    homeDirectory: "/missing",
+    macOS: true,
+    username: "tester",
+    readCredentialFile: async () => {
+      throw new Error("missing");
+    },
+    readKeychain: async (args) => {
+      keychainArgs = args;
+      return {
+        stdout: JSON.stringify({ claudeAiOauth: { accessToken: "fixture" } }),
+      };
+    },
+  });
+
+  assert.deepEqual(keychainArgs, [
+    "find-generic-password",
+    "-a",
+    "tester",
+    "-w",
+    "-s",
+    "Claude Code-credentials",
+  ]);
+  assert.equal(credentials.accessToken, "fixture");
 });
 
 test("renders usage visuals at the full dashboard canvas width", () => {
@@ -83,6 +115,43 @@ test("renders quota bars and recent activity as an agent dashboard", () => {
   assert.match(markdown, /Resets in 2h/);
   assert.match(markdown, /Recent activity/);
   assert.match(markdown, /2026-07-20 – 2026-07-21/);
+});
+
+test("uses compact vertical spacing around quota visuals", () => {
+  const now = Date.parse("2026-07-21T10:00:00.000Z");
+  const markdown = usageDashboardMarkdown(
+    {
+      id: "codex",
+      title: "Codex",
+      subtitle: "Account usage",
+      updatedAt: now,
+      groups: [
+        {
+          id: "codex-quota",
+          title: "Account quota",
+          subtitle: "Live quota",
+          availability: "available",
+          metrics: [
+            {
+              title: "Weekly",
+              value: "25% used · 75% remaining",
+              progress: { usedPercent: 25, remainingPercent: 75 },
+            },
+          ],
+        },
+      ],
+    },
+    {
+      progress: { "codex:codex-quota:0": "![quota](file:///quota.svg)" },
+      series: {},
+    },
+    now,
+  );
+
+  assert.match(
+    markdown,
+    /\*\*Weekly\*\* {2}\n!\[quota\]\(file:\/\/\/quota\.svg\) {2}\n\*\*75% left\*\*/,
+  );
 });
 
 test("deduplicates repeated Claude stream records while preserving token categories", () => {

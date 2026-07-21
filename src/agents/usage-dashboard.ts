@@ -66,7 +66,7 @@ function quotaMarkdown(
         `**${metric.title}**`,
         visual ?? fallbackProgress(metric),
         `**${Math.round(progress.remainingPercent)}% left** · ${Math.round(progress.usedPercent)}% used · ${reset}`,
-      ].join("\n\n"),
+      ].join("  \n"),
     );
   }
   if (otherMetrics.length) content.push(statLines(otherMetrics));
