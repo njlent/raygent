@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { usageDashboardMarkdown } from "../src/agents/usage-dashboard";
+import { usageVisualDimensions, usageVisualMarkdown } from "../src/agents/usage-visual-types";
 import { formatDurationMinutes, usageReportMarkdown } from "../src/agents/usage";
 import { parseClaudeRateLimitEvent } from "../src/claude/quota-types";
 import { claudeOAuthUsageToRateLimits, fetchClaudeOAuthUsage } from "../src/claude/oauth-usage";
@@ -13,6 +14,25 @@ test("formats common quota windows", () => {
   assert.equal(formatDurationMinutes(300), "5 hours");
   assert.equal(formatDurationMinutes(10_080), "1 week");
   assert.equal(formatDurationMinutes(20_160), "2 weeks");
+});
+
+test("renders usage visuals at the full dashboard canvas width", () => {
+  const markdown = usageVisualMarkdown(
+    "/tmp/usage bar.svg",
+    usageVisualDimensions.progressHeight,
+    "75% remaining",
+    "abc123",
+  );
+
+  assert.deepEqual(usageVisualDimensions, {
+    width: 1_200,
+    progressHeight: 20,
+    seriesHeight: 180,
+  });
+  assert.equal(
+    markdown,
+    "![75% remaining](file:///tmp/usage%20bar.svg?raycast-width=1200&raycast-height=20&v=abc123)",
+  );
 });
 
 test("renders quota bars and recent activity as an agent dashboard", () => {

@@ -1,11 +1,17 @@
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { environment } from "@raycast/api";
 
 import type { AgentUsageReport } from "./usage";
-import { progressVisualKey, seriesVisualKey, type UsageVisuals } from "./usage-visual-types";
+import {
+  progressVisualKey,
+  seriesVisualKey,
+  usageVisualDimensions,
+  usageVisualMarkdown,
+  type UsageVisuals,
+} from "./usage-visual-types";
 
 const agentColors: Record<AgentUsageReport["id"], { light: string; dark: string }> = {
   codex: { light: "#45A6B5", dark: "#55B8C6" },
@@ -22,9 +28,12 @@ function svgDocument(body: string, width: number, height: number): string {
   ].join("");
 }
 
+function visualVersion(svg: string): string {
+  return createHash("sha256").update(svg).digest("hex").slice(0, 12);
+}
+
 function progressSvg(remainingPercent: number, color: string): string {
-  const width = 1_200;
-  const height = 24;
+  const { width, progressHeight: height } = usageVisualDimensions;
   const remaining = Math.max(0, Math.min(100, remainingPercent));
   const fillWidth = Math.max(remaining > 0 ? height : 0, (width * remaining) / 100);
   const track = environment.appearance === "dark" ? "#343941" : "#DEE5E8";
@@ -39,8 +48,7 @@ function progressSvg(remainingPercent: number, color: string): string {
 }
 
 function seriesSvg(values: number[], color: string): string {
-  const width = 1_200;
-  const height = 220;
+  const { width, seriesHeight: height } = usageVisualDimensions;
   const gap = 10;
   const points = values.slice(-14);
   const max = Math.max(...points, 1);
@@ -48,21 +56,16 @@ function seriesSvg(values: number[], color: string): string {
   const track = environment.appearance === "dark" ? "#343941" : "#DEE5E8";
   const bars = points
     .map((value, index) => {
-      const barHeight = value > 0 ? Math.max(5, (height * value) / max) : 3;
+      const barHeight = value > 0 ? Math.max(2, (height * value) / max) : 2;
       const x = index * (barWidth + gap);
-      return `<rect x="${x}" y="${height - barHeight}" width="${barWidth}" height="${barHeight}" rx="6" fill="${color}"/>`;
+      return `<rect x="${x}" y="${height - barHeight}" width="${barWidth}" height="${barHeight}" rx="3" fill="${color}"/>`;
     })
     .join("");
   return svgDocument(
-    `<rect y="${height - 3}" width="${width}" height="3" rx="1.5" fill="${track}"/>${bars}`,
+    `<rect y="${height - 2}" width="${width}" height="2" rx="1" fill="${track}"/>${bars}`,
     width,
     height,
   );
-}
-
-function markdownImage(path: string, width: number, height: number, alt: string): string {
-  const destination = pathToFileURL(path).href;
-  return `![${alt}](${destination}?raycast-width=${width}&raycast-height=${height})`;
 }
 
 export async function createUsageVisuals(reports: AgentUsageReport[]): Promise<UsageVisuals> {
@@ -78,28 +81,29 @@ export async function createUsageVisuals(reports: AgentUsageReport[]): Promise<U
         if (!metric.progress) return;
         const key = progressVisualKey(report.id, group.id, metricIndex);
         const path = join(directory, `${report.id}-${group.id}-${metricIndex}-progress.svg`);
-        writes.push(writeFile(path, progressSvg(metric.progress.remainingPercent, color), "utf8"));
-        visuals.progress[key] = markdownImage(
+        const svg = progressSvg(metric.progress.remainingPercent, color);
+        writes.push(writeFile(path, svg, "utf8"));
+        visuals.progress[key] = usageVisualMarkdown(
           path,
-          420,
-          7,
+          usageVisualDimensions.progressHeight,
           `${metric.progress.remainingPercent}% remaining`,
+          visualVersion(svg),
         );
       });
       if (group.series?.length) {
         const key = seriesVisualKey(report.id, group.id);
         const path = join(directory, `${report.id}-${group.id}-series.svg`);
-        writes.push(
-          writeFile(
-            path,
-            seriesSvg(
-              group.series.map((point) => point.value),
-              color,
-            ),
-            "utf8",
-          ),
+        const svg = seriesSvg(
+          group.series.map((point) => point.value),
+          color,
         );
-        visuals.series[key] = markdownImage(path, 420, 64, `${group.title} activity chart`);
+        writes.push(writeFile(path, svg, "utf8"));
+        visuals.series[key] = usageVisualMarkdown(
+          path,
+          usageVisualDimensions.seriesHeight,
+          `${group.title} activity chart`,
+          visualVersion(svg),
+        );
       }
     }
   }
