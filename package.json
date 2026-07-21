@@ -90,7 +90,7 @@
       "type": "checkbox",
       "required": true,
       "default": true,
-      "label": "Codex App"
+      "label": "Enable Codex App"
     },
     {
       "name": "enableCodexCli",
@@ -99,25 +99,7 @@
       "type": "checkbox",
       "required": true,
       "default": true,
-      "label": "Codex CLI"
-    },
-    {
-      "name": "enableClaudeCode",
-      "title": "",
-      "description": "",
-      "type": "checkbox",
-      "required": true,
-      "default": true,
-      "label": "Claude Code"
-    },
-    {
-      "name": "enableOpenCode",
-      "title": "",
-      "description": "",
-      "type": "checkbox",
-      "required": true,
-      "default": true,
-      "label": "OpenCode App and CLI"
+      "label": "Enable Codex CLI"
     },
     {
       "name": "codexExecutable",
@@ -128,12 +110,30 @@
       "placeholder": "codex or a full executable path"
     },
     {
+      "name": "enableClaudeCode",
+      "title": "",
+      "description": "",
+      "type": "checkbox",
+      "required": true,
+      "default": true,
+      "label": "Enable Claude Code"
+    },
+    {
       "name": "claudeExecutable",
       "title": "Claude Code Executable",
       "description": "Optional path to the Claude Code binary. Common install locations are detected automatically.",
       "type": "textfield",
       "required": false,
       "placeholder": "claude or a full executable path"
+    },
+    {
+      "name": "enableOpenCode",
+      "title": "",
+      "description": "",
+      "type": "checkbox",
+      "required": true,
+      "default": true,
+      "label": "Enable OpenCode App and CLI"
     },
     {
       "name": "opencodeExecutable",
