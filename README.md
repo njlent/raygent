@@ -24,35 +24,17 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 > [!IMPORTANT]
 > This extension is still in development and neither feature complete nor stable.
 
-## What works in v1
+## Current state
 
-- Use **raygent** for one unified list, or open dedicated **Codex App Threads**, **Codex CLI Threads**, **Claude Code Threads**, and **OpenCode Threads** commands.
-- Start a distinct Codex App, Codex CLI, Claude Code, or OpenCode CLI task with a project, task name, local file context, and live harness-specific model, effort/variant, and permission choices. OpenCode App receives a native prefilled new-session draft because its public deep link does not submit prompts.
-- Browse and search current, past, and archived Codex and OpenCode threads plus local Claude Code history. OpenCode App and CLI share one history.
-- Group the unified list by project by default; disable project grouping in extension preferences for one timeline.
-- Sort every thread list strictly by last-updated date, newest first.
-- Identify every unified-list source using the far-right Codex, Claude, or OpenCode icon; Codex always uses the Codex mark.
-- See live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states with distinct icons and colors that remain stable when selection moves to another row.
-- Open a thread inside Raycast as a newest-first chat feed that updates live without moving your selection.
-- Reply from the chat search field with Return, or open the multiline composer from the Action Panel.
-- Keep tool activity out of the conversation while retaining a lazy, memory-bounded hidden activity summary.
-- See Codex-style file totals with files changed, additions, and deletions in the information pane.
-- Send a new message to an idle thread or steer a running turn.
-- Stop the current turn.
-- Open any thread with Return, then review commands, reasons, permission details, and normal thread metadata in its visible approval row before approving; `Command-Shift-A` on macOS and `Control-Shift-A` on Windows remain available as optional shortcuts.
-- Answer Codex user-input questions.
-- Monitor every working or attention-blocked task from the fast-refreshing, project-grouped menu-bar Attention Center with written state/source labels and state icons, optionally retain the last 3–10 active tasks, and open any item directly inside raygent.
-- Inspect command output, tool inputs, reasoning summaries, changed files, and Codex diffs.
-- Stream Claude Code and OpenCode responses while a Raycast-started turn is running.
-- Export a transcript, copy a focused handoff prompt, or start the handoff in the other agent.
-- See repository branch, working-tree state, latest commit, and remote actions inside each thread.
-- Run **raygent Diagnostics** to verify executables, desktop apps, history, app-server, and desktop IPC health.
-- Open the same thread in the Codex desktop app with `codex://threads/{id}`.
-- Fall back to the Codex app-server for history and threads not currently owned by the desktop app.
-- Open an OpenCode session's project in the desktop app through its native deep link.
-- Resume Codex CLI, Claude Code, and OpenCode sessions in Terminal on macOS or Windows Terminal/PowerShell on Windows.
-- Jump to the terminal window already hosting a live session instead of opening a duplicate — by tty tab matching in Terminal/iTerm2 on macOS and console-window focus on Windows.
-- Send prompts to idle Claude Code and OpenCode sessions from Raycast using their persisted session IDs.
+- Browse and search Codex App, Codex CLI, Claude Code, and OpenCode App/CLI history in one project-grouped view or in dedicated source views, including archived Codex and OpenCode sessions.
+- Start harness-specific tasks with a project, task name, local context, and model, effort or variant, and permission choices discovered from the installed tools.
+- Track live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states. Tasks needing attention are prioritized in the main list and monitored from the macOS menu-bar Attention Center.
+- Read live, newest-first conversations and reply to idle sessions, steer supported running turns, stop work, approve Codex requests, and answer Codex questions without leaving Raycast.
+- Inspect tool activity, command output, reasoning summaries, changed files, Codex diffs, and repository status without cluttering the conversation feed.
+- Stream Claude Code and OpenCode turns started by raygent, and continue their idle sessions using persisted session IDs.
+- Resume Codex CLI, Claude Code, and OpenCode in Terminal on macOS or PowerShell on Windows. If a live session already has a terminal, raygent focuses that window instead of opening a duplicate.
+- Open Codex threads and OpenCode projects in their desktop apps, with the Codex app-server providing history and fallback control for threads not owned by the desktop app.
+- Export transcripts, build focused cross-agent handoffs, and run diagnostics for executables, desktop apps, local history, app-server, and desktop IPC connections.
 
 ## Requirements
 
@@ -123,12 +105,8 @@ npm run build
 
 - Local threads only; remote hosts are not supported.
 - The menu-bar Attention Center is macOS-only because Raycast menu-bar commands are unavailable on Windows; attention grouping remains available in the main list.
-- Codex receives local images and file mentions natively. Claude Code receives selected local paths as explicit task context.
-- OpenCode CLI receives selected files through native `--file` attachments. OpenCode App deep links receive selected paths as explicit task context in the prefilled prompt.
-- Claude Code sessions active in another terminal are read-only in Raycast to avoid concurrent writers; resume them in Terminal to interact.
-- New Claude tasks default to `acceptEdits`; the new-task form can select any permission mode exposed by the installed CLI. Resume in Terminal for interactive approval flows.
-- New OpenCode CLI tasks use the harness permission defaults unless **Auto-Approve Allowed Actions** is selected. Approval and question flows that require interaction should be resumed in OpenCode App or Terminal.
-- OpenCode App's public new-session deep link can select a project and prefill a prompt, but cannot submit it or select a model, variant, title, attachments, or permissions. Review the draft and press Return in the app; use OpenCode CLI in the new-task form for a fully configured immediate start.
-- OpenCode tasks active in another app or terminal are read-only in raygent when their persisted assistant message shows they are still running. Raygent-started OpenCode turns can be streamed and stopped directly.
+- Context handling varies by harness: Codex receives native file and image mentions, OpenCode CLI receives `--file` attachments, and Claude Code or OpenCode App receive selected paths in the prompt.
+- Claude Code and OpenCode sessions already active outside raygent are read-only to avoid concurrent writers. Resume them in their existing terminal or app; raygent-started turns remain streamable and stoppable.
+- Claude tasks default to `acceptEdits`, while OpenCode CLI uses its own defaults unless **Auto-Approve Allowed Actions** is selected. Interactive approval or question flows for either harness must continue in Terminal or OpenCode App.
+- OpenCode App's public deep link can select a project and prefill a prompt, but cannot submit it or configure the model, variant, title, attachments, or permissions. Use OpenCode CLI for a fully configured immediate start.
 - Claude file totals come from recorded `Edit` and `Write` tool calls. Exact line totals appear for `Edit`; `Write` and shell-driven changes cannot provide reliable line deltas.
-- A Raycast Store profile handle must be set in `author` before publication. The current manifest keeps the repository owner's intended handle.
