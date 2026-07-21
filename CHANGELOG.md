@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fixed Codex desktop diagnostics for Microsoft Store/MSIX installations and treated a successful desktop IPC handshake as authoritative when Windows does not expose the package path.
+- Reworked diagnostics into a native, agent-grouped Raycast list with an overall health summary, status tags, and structured details for each check.
 - Changed the project license from MIT to Apache 2.0.
 - Added first-run and extension-setting controls for enabling Codex App, Codex CLI, Claude Code, and OpenCode independently; disabled agents are omitted from history, monitoring, diagnostics, task creation, and handoffs.
 - Focused the terminal window already hosting a live Codex, Claude Code, or OpenCode session when resuming, instead of always opening a new terminal, on macOS (Terminal and iTerm2 tab matching by tty) and Windows (console-window focus through the hosting terminal).

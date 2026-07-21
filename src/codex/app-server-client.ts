@@ -7,6 +7,7 @@ import { EventEmitter } from "node:events";
 
 import {
   expandHome,
+  execExecutable,
   findExecutable,
   isMacOS,
   isWindows,
@@ -49,6 +50,7 @@ export const BUNDLED_CODEX = "/Applications/ChatGPT.app/Contents/Resources/codex
 const WINDOWS_APP_CODEX = process.env.LOCALAPPDATA
   ? join(process.env.LOCALAPPDATA, "OpenAI", "Codex", "bin", "codex.exe")
   : undefined;
+const WINDOWS_POWERSHELL = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
 const WINDOWS_STANDALONE_CODEX = process.env.LOCALAPPDATA
   ? join(process.env.LOCALAPPDATA, "Programs", "OpenAI", "Codex", "bin", "codex.exe")
   : undefined;
@@ -145,6 +147,40 @@ export async function findCodexAppExecutable(preferred?: string): Promise<string
     return findCodexExecutable(preferred);
   }
   return findCodexExecutable(preferred);
+}
+
+export function parseWindowsCodexPackageLocation(output: string): string | undefined {
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean);
+}
+
+export async function findCodexDesktopApp(): Promise<string | undefined> {
+  if (isMacOS) return existsSync(BUNDLED_CODEX) ? "/Applications/ChatGPT.app" : undefined;
+  if (!isWindows) return undefined;
+
+  try {
+    const { stdout } = await execExecutable(
+      WINDOWS_POWERSHELL,
+      [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1 -ExpandProperty InstallLocation",
+      ],
+      { timeout: 3_000, maxBuffer: 64 * 1024 },
+    );
+    const packageLocation = parseWindowsCodexPackageLocation(stdout);
+    if (packageLocation) return packageLocation;
+  } catch {
+    // Fall back to the legacy app-managed runtime location below.
+  }
+
+  return WINDOWS_APP_CODEX && existsSync(WINDOWS_APP_CODEX)
+    ? dirname(dirname(WINDOWS_APP_CODEX))
+    : undefined;
 }
 
 export class AppServerClient extends EventEmitter {
@@ -454,13 +490,4 @@ export function getAppServer(
     });
   }
   return sharedClient;
-}
-
-export function isDesktopCodexInstalled(): boolean {
-  return existsSync(isWindows && WINDOWS_APP_CODEX ? WINDOWS_APP_CODEX : BUNDLED_CODEX);
-}
-
-export function desktopCodexLocation(): string {
-  if (isWindows) return WINDOWS_APP_CODEX ?? "%LOCALAPPDATA%\\OpenAI\\Codex\\bin\\codex.exe";
-  return "/Applications/ChatGPT.app";
 }

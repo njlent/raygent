@@ -1,13 +1,14 @@
 import {
   Action,
   ActionPanel,
-  Detail,
+  Color,
   Icon,
+  List,
   getPreferenceValues,
   openExtensionPreferences,
 } from "@raycast/api";
 import { stat } from "node:fs/promises";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { hasEnabledAgents, isAgentSourceEnabled } from "./agents/preferences";
 import { execExecutable, isWindows } from "./agents/platform";
@@ -15,22 +16,50 @@ import { claudeProjectsDir } from "./claude/history";
 import { findClaudeExecutable } from "./claude/runner";
 import {
   AppServerClient,
-  desktopCodexLocation,
+  findCodexDesktopApp,
   findCodexExecutable,
-  isDesktopCodexInstalled,
 } from "./codex/app-server-client";
 import { DESKTOP_SOCKET_PATH, DesktopIpcClient } from "./codex/desktop-ipc-client";
 import type { Preferences } from "./codex/types";
 import { findOpenCodeApp, findOpenCodeExecutable, openCodeDatabasePath } from "./opencode/runner";
 
-type Check = { name: string; ok: boolean; detail: string };
+type DiagnosticGroup = "Configuration" | "Codex" | "Claude Code" | "OpenCode";
 
-async function executableCheck(name: string, path: string): Promise<Check> {
+type Check = {
+  group: DiagnosticGroup;
+  name: string;
+  ok: boolean;
+  detail: string;
+  location?: string;
+  version?: string;
+  revealPath?: string;
+};
+
+const GROUP_ORDER: DiagnosticGroup[] = ["Configuration", "Codex", "Claude Code", "OpenCode"];
+
+function failure(group: DiagnosticGroup, name: string, cause: unknown): Check {
+  return {
+    group,
+    name,
+    ok: false,
+    detail: cause instanceof Error ? cause.message : String(cause),
+  };
+}
+
+async function executableCheck(group: DiagnosticGroup, name: string, path: string): Promise<Check> {
   try {
     const { stdout, stderr } = await execExecutable(path, ["--version"]);
-    return { name, ok: true, detail: `${path}\n${(stdout || stderr).trim()}` };
+    return {
+      group,
+      name,
+      ok: true,
+      detail: "Executable found and version command succeeded.",
+      location: path,
+      revealPath: path,
+      version: (stdout || stderr).trim() || "Version not reported",
+    };
   } catch (cause) {
-    return { name, ok: false, detail: cause instanceof Error ? cause.message : String(cause) };
+    return failure(group, name, cause);
   }
 }
 
@@ -44,6 +73,7 @@ async function runDiagnostics(preferences: Preferences): Promise<Check[]> {
   if (!hasEnabledAgents(preferences)) {
     return [
       {
+        group: "Configuration",
         name: "Enabled agents",
         ok: false,
         detail: "No agents are enabled in raygent's extension settings.",
@@ -54,47 +84,72 @@ async function runDiagnostics(preferences: Preferences): Promise<Check[]> {
   if (wantsCodex) {
     try {
       codexPath = await findCodexExecutable(preferences.codexExecutable);
-      checks.push(await executableCheck("Codex executable", codexPath));
+      checks.push(await executableCheck("Codex", "Runtime", codexPath));
     } catch (cause) {
-      checks.push({ name: "Codex executable", ok: false, detail: String(cause) });
+      checks.push(failure("Codex", "Runtime", cause));
     }
   }
 
   if (wantsCodexApp) {
-    checks.push({
-      name: "Codex desktop app",
-      ok: isDesktopCodexInstalled(),
-      detail: isDesktopCodexInstalled() ? desktopCodexLocation() : "Not found in default location",
-    });
+    const desktopLocation = await findCodexDesktopApp();
+    const desktopCheck: Check = {
+      group: "Codex",
+      name: "Desktop app",
+      ok: Boolean(desktopLocation),
+      detail: desktopLocation
+        ? isWindows && desktopLocation.includes("\\WindowsApps\\")
+          ? "Codex was found through its installed Windows app package."
+          : "Codex was found in a standard install location."
+        : "The install location could not be found.",
+      location: desktopLocation,
+      revealPath:
+        isWindows && desktopLocation?.includes("\\WindowsApps\\") ? undefined : desktopLocation,
+    };
+    checks.push(desktopCheck);
     if (isWindows) {
       checks.push({
-        name: "Codex desktop IPC endpoint",
+        group: "Codex",
+        name: "Desktop IPC endpoint",
         ok: true,
-        detail: `${DESKTOP_SOCKET_PATH}\nWindows named pipe; access is controlled by the operating system.`,
+        detail: "The named pipe is protected by the operating system.",
+        location: DESKTOP_SOCKET_PATH,
       });
     } else {
       try {
         const info = await stat(DESKTOP_SOCKET_PATH);
         const owned = !process.getuid || info.uid === process.getuid();
         checks.push({
-          name: "Codex desktop IPC socket",
+          group: "Codex",
+          name: "Desktop IPC socket",
           ok: info.isSocket() && owned,
-          detail: `${DESKTOP_SOCKET_PATH}\n${info.isSocket() ? "socket" : "not a socket"} · ${owned ? "owned by current user" : "ownership mismatch"}`,
+          detail: info.isSocket()
+            ? owned
+              ? "Socket is valid and owned by the current user."
+              : "Socket ownership does not match the current user."
+            : "The IPC path is not a socket.",
+          location: DESKTOP_SOCKET_PATH,
+          revealPath: info.isSocket() ? DESKTOP_SOCKET_PATH : undefined,
         });
       } catch (cause) {
-        checks.push({ name: "Codex desktop IPC socket", ok: false, detail: String(cause) });
+        checks.push(failure("Codex", "Desktop IPC socket", cause));
       }
     }
     try {
       const client = await DesktopIpcClient.connect();
       client.dispose();
+      if (!desktopCheck.ok) {
+        desktopCheck.ok = true;
+        desktopCheck.detail =
+          "Codex responded through desktop IPC, but Windows did not expose its package location.";
+      }
       checks.push({
-        name: "Codex desktop IPC",
+        group: "Codex",
+        name: "Desktop IPC handshake",
         ok: true,
-        detail: "Initialize handshake succeeded",
+        detail: "Initialize handshake succeeded.",
       });
     } catch (cause) {
-      checks.push({ name: "Codex desktop IPC", ok: false, detail: String(cause) });
+      checks.push(failure("Codex", "Desktop IPC handshake", cause));
     }
   }
 
@@ -102,51 +157,76 @@ async function runDiagnostics(preferences: Preferences): Promise<Check[]> {
     try {
       const client = await AppServerClient.connect(preferences);
       client.dispose();
-      checks.push({ name: "Codex app-server", ok: true, detail: "Initialize handshake succeeded" });
+      checks.push({
+        group: "Codex",
+        name: "App-server handshake",
+        ok: true,
+        detail: "Initialize handshake succeeded.",
+      });
     } catch (cause) {
-      checks.push({ name: "Codex app-server", ok: false, detail: String(cause) });
+      checks.push(failure("Codex", "App-server handshake", cause));
     }
   }
 
   if (isAgentSourceEnabled(preferences, "claude-code")) {
     try {
       const claudePath = await findClaudeExecutable(preferences.claudeExecutable);
-      checks.push(await executableCheck("Claude Code executable", claudePath));
+      checks.push(await executableCheck("Claude Code", "Executable", claudePath));
     } catch (cause) {
-      checks.push({ name: "Claude Code executable", ok: false, detail: String(cause) });
+      checks.push(failure("Claude Code", "Executable", cause));
     }
     try {
-      const info = await stat(claudeProjectsDir());
+      const path = claudeProjectsDir();
+      const info = await stat(path);
       checks.push({
-        name: "Claude history",
+        group: "Claude Code",
+        name: "History directory",
         ok: info.isDirectory(),
-        detail: claudeProjectsDir(),
+        detail: info.isDirectory()
+          ? "Local session history is available."
+          : "The history path is not a directory.",
+        location: path,
+        revealPath: info.isDirectory() ? path : undefined,
       });
     } catch (cause) {
-      checks.push({ name: "Claude history", ok: false, detail: String(cause) });
+      checks.push(failure("Claude Code", "History directory", cause));
     }
   }
 
   if (isAgentSourceEnabled(preferences, "opencode")) {
     try {
       openCodePath = await findOpenCodeExecutable(preferences.opencodeExecutable);
-      checks.push(await executableCheck("OpenCode executable", openCodePath));
+      checks.push(await executableCheck("OpenCode", "Executable", openCodePath));
     } catch (cause) {
-      checks.push({ name: "OpenCode executable", ok: false, detail: String(cause) });
+      checks.push(failure("OpenCode", "Executable", cause));
     }
     const openCodeApp = await findOpenCodeApp();
     checks.push({
-      name: "OpenCode desktop app",
+      group: "OpenCode",
+      name: "Desktop app",
       ok: Boolean(openCodeApp),
-      detail: openCodeApp ?? "Not found in a standard install location",
+      detail: openCodeApp
+        ? "OpenCode was found in a standard install location."
+        : "Not found in a standard install location.",
+      location: openCodeApp,
+      revealPath: openCodeApp,
     });
     if (openCodePath) {
       try {
         const path = await openCodeDatabasePath(preferences);
         const info = await stat(path);
-        checks.push({ name: "OpenCode history", ok: info.isFile(), detail: path });
+        checks.push({
+          group: "OpenCode",
+          name: "History database",
+          ok: info.isFile(),
+          detail: info.isFile()
+            ? "The local session database is available."
+            : "The history path is not a file.",
+          location: path,
+          revealPath: info.isFile() ? path : undefined,
+        });
       } catch (cause) {
-        checks.push({ name: "OpenCode history", ok: false, detail: String(cause) });
+        checks.push(failure("OpenCode", "History database", cause));
       }
     }
   }
@@ -156,8 +236,110 @@ async function runDiagnostics(preferences: Preferences): Promise<Check[]> {
 function report(checks: Check[]): string {
   return [
     "# raygent diagnostics",
-    ...checks.map((check) => `## ${check.ok ? "✓" : "✗"} ${check.name}\n\n${check.detail}`),
+    ...checks.map(
+      (check) =>
+        `## ${check.ok ? "✓" : "✗"} ${check.group} · ${check.name}\n\n${[
+          check.detail,
+          check.location ? `Location: ${check.location}` : undefined,
+          check.version ? `Version: ${check.version}` : undefined,
+        ]
+          .filter(Boolean)
+          .join("\n")}`,
+    ),
   ].join("\n\n");
+}
+
+function checkMarkdown(check: Check): string {
+  return check.ok
+    ? `# ${check.name}\n\nraygent verified this ${check.group} integration successfully.`
+    : `# ${check.name}\n\nraygent could not verify this ${check.group} integration. Review the diagnostic details below.`;
+}
+
+function CheckDetail(props: { check: Check }) {
+  const check = props.check;
+  return (
+    <List.Item.Detail
+      markdown={checkMarkdown(check)}
+      metadata={
+        <List.Item.Detail.Metadata>
+          <List.Item.Detail.Metadata.TagList title="Status">
+            <List.Item.Detail.Metadata.TagList.Item
+              text={check.ok ? "Ready" : "Needs attention"}
+              color={check.ok ? Color.Green : Color.Red}
+            />
+          </List.Item.Detail.Metadata.TagList>
+          <List.Item.Detail.Metadata.Separator />
+          <List.Item.Detail.Metadata.Label title="Integration" text={check.group} />
+          {check.location ? (
+            <List.Item.Detail.Metadata.Label
+              title="Location"
+              text={check.location}
+              icon={Icon.Folder}
+            />
+          ) : null}
+          {check.version ? (
+            <List.Item.Detail.Metadata.Label
+              title="Version"
+              text={check.version}
+              icon={Icon.Info}
+            />
+          ) : null}
+          <List.Item.Detail.Metadata.Separator />
+          <List.Item.Detail.Metadata.Label
+            title={check.ok ? "Result" : "Issue"}
+            text={check.detail}
+            icon={check.ok ? Icon.CheckCircle : Icon.ExclamationMark}
+          />
+        </List.Item.Detail.Metadata>
+      }
+    />
+  );
+}
+
+function OverviewDetail(props: { checks: Check[]; isLoading: boolean }) {
+  const passed = props.checks.filter((check) => check.ok).length;
+  const failed = props.checks.length - passed;
+  const waiting = props.isLoading && props.checks.length === 0;
+  return (
+    <List.Item.Detail
+      markdown={
+        waiting
+          ? "# Running diagnostics…\n\nChecking each enabled agent integration."
+          : failed
+            ? `# ${failed} ${failed === 1 ? "issue" : "issues"} found\n\nSelect a failed check to see what raygent could not verify.`
+            : "# All checks passed\n\nEvery enabled agent integration is ready."
+      }
+      metadata={
+        <List.Item.Detail.Metadata>
+          <List.Item.Detail.Metadata.TagList title="Overall status">
+            <List.Item.Detail.Metadata.TagList.Item
+              text={waiting ? "Checking" : failed ? "Needs attention" : "Ready"}
+              color={waiting ? Color.Blue : failed ? Color.Red : Color.Green}
+            />
+          </List.Item.Detail.Metadata.TagList>
+          {!waiting ? (
+            <>
+              <List.Item.Detail.Metadata.Separator />
+              <List.Item.Detail.Metadata.Label
+                title="Passed"
+                text={String(passed)}
+                icon={Icon.CheckCircle}
+              />
+              <List.Item.Detail.Metadata.Label
+                title="Issues"
+                text={String(failed)}
+                icon={failed ? Icon.ExclamationMark : Icon.Circle}
+              />
+              <List.Item.Detail.Metadata.Label
+                title="Total checks"
+                text={String(props.checks.length)}
+              />
+            </>
+          ) : null}
+        </List.Item.Detail.Metadata>
+      }
+    />
+  );
 }
 
 export default function DiagnosticsCommand() {
@@ -167,28 +349,126 @@ export default function DiagnosticsCommand() {
 
   async function refresh() {
     setIsLoading(true);
-    setChecks(await runDiagnostics(preferences));
-    setIsLoading(false);
+    try {
+      setChecks(await runDiagnostics(preferences));
+    } catch (cause) {
+      setChecks([failure("Configuration", "Diagnostics", cause)]);
+    } finally {
+      setIsLoading(false);
+    }
   }
 
   useEffect(() => void refresh(), []);
-  const markdown = report(checks);
-  return (
-    <Detail
-      navigationTitle="raygent Diagnostics"
-      isLoading={isLoading}
-      markdown={markdown}
-      actions={
-        <ActionPanel>
-          <Action title="Run Diagnostics Again" icon={Icon.ArrowClockwise} onAction={refresh} />
-          <Action
-            title="Open Extension Settings"
-            icon={Icon.Gear}
-            onAction={openExtensionPreferences}
+  const markdown = useMemo(() => report(checks), [checks]);
+  const failed = checks.filter((check) => !check.ok).length;
+  const passed = checks.length - failed;
+  const waiting = isLoading && checks.length === 0;
+
+  function actions(check?: Check) {
+    return (
+      <ActionPanel>
+        <Action title="Run Diagnostics Again" icon={Icon.ArrowClockwise} onAction={refresh} />
+        {check?.revealPath ? (
+          <Action.ShowInFinder
+            title={isWindows ? "Show in File Explorer" : "Show in Finder"}
+            path={check.revealPath}
           />
-          <Action.CopyToClipboard title="Copy Diagnostic Report" content={markdown} />
-        </ActionPanel>
-      }
-    />
+        ) : null}
+        <Action
+          title="Open Extension Settings"
+          icon={Icon.Gear}
+          onAction={openExtensionPreferences}
+        />
+        <Action.CopyToClipboard title="Copy Diagnostic Report" content={markdown} />
+      </ActionPanel>
+    );
+  }
+
+  return (
+    <List
+      navigationTitle="raygent Diagnostics"
+      searchBarPlaceholder="Filter diagnostic checks…"
+      isLoading={isLoading}
+      isShowingDetail
+    >
+      <List.Section
+        title="Overview"
+        subtitle={
+          waiting ? "Checking enabled integrations" : `${passed} of ${checks.length} checks passed`
+        }
+      >
+        <List.Item
+          id="diagnostics-overview"
+          title={
+            waiting
+              ? "Running diagnostics…"
+              : failed
+                ? `${failed} ${failed === 1 ? "issue" : "issues"} found`
+                : "All checks passed"
+          }
+          subtitle={
+            waiting
+              ? "Checking enabled agent integrations"
+              : failed
+                ? "Review the checks that need attention"
+                : "Enabled agents are ready"
+          }
+          icon={{
+            source: waiting
+              ? Icon.CircleProgress
+              : failed
+                ? Icon.ExclamationMark
+                : Icon.CheckCircle,
+            tintColor: waiting ? Color.Blue : failed ? Color.Red : Color.Green,
+          }}
+          accessories={[
+            {
+              tag: {
+                value: waiting ? "Checking" : failed ? "Needs attention" : "Ready",
+                color: waiting ? Color.Blue : failed ? Color.Red : Color.Green,
+              },
+            },
+          ]}
+          detail={<OverviewDetail checks={checks} isLoading={isLoading} />}
+          actions={actions()}
+        />
+      </List.Section>
+      {GROUP_ORDER.map((group) => {
+        const groupChecks = checks.filter((check) => check.group === group);
+        if (!groupChecks.length) return null;
+        const groupPassed = groupChecks.filter((check) => check.ok).length;
+        return (
+          <List.Section
+            key={group}
+            title={group}
+            subtitle={`${groupPassed} of ${groupChecks.length} ready`}
+          >
+            {groupChecks.map((check) => (
+              <List.Item
+                key={`${group}:${check.name}`}
+                id={`${group}:${check.name}`}
+                title={check.name}
+                subtitle={check.version ?? check.location ?? check.detail}
+                keywords={[check.group, check.detail, check.location ?? "", check.version ?? ""]}
+                icon={{
+                  source: check.ok ? Icon.CheckCircle : Icon.XMarkCircle,
+                  tintColor: check.ok ? Color.Green : Color.Red,
+                }}
+                accessories={[
+                  {
+                    tag: {
+                      value: check.ok ? "Ready" : "Issue",
+                      color: check.ok ? Color.Green : Color.Red,
+                    },
+                  },
+                ]}
+                detail={<CheckDetail check={check} />}
+                actions={actions(check)}
+              />
+            ))}
+          </List.Section>
+        );
+      })}
+    </List>
   );
 }

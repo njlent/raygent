@@ -6,7 +6,18 @@ import { projectName } from "../src/agents/platform";
 import { repositoryWebUrl } from "../src/agents/repository";
 import { parseClaudeCapabilities, parseClaudeStreamLine } from "../src/claude/runner";
 import { approvalDetails } from "../src/codex/approval";
+import { parseWindowsCodexPackageLocation } from "../src/codex/app-server-client";
 import { userInput } from "../src/codex/controller";
+
+test("parses the install location of the Windows Codex app package", () => {
+  assert.equal(
+    parseWindowsCodexPackageLocation(
+      "\r\nC:\\Program Files\\WindowsApps\\OpenAI.Codex_26.715.8383.0_x64__2p2nqsd0c76g0\r\n",
+    ),
+    "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.715.8383.0_x64__2p2nqsd0c76g0",
+  );
+  assert.equal(parseWindowsCodexPackageLocation("\r\n"), undefined);
+});
 
 test("builds native Codex image and file context", () => {
   assert.deepEqual(userInput("Review these", ["/tmp/screen.png", "/tmp/spec.md"]), [
