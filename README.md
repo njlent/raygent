@@ -17,7 +17,7 @@
 </div>
 <br/>
 
-Native Raycast control surface for Codex App, Codex CLI, Claude Code, and OpenCode App/CLI on macOS and Windows.
+Native Raycast control surface for Codex App, Codex CLI, Claude Code, and OpenCode App/CLI on macOS and Windows. Fully local, no auth needed.
 
 raygent keeps the fast, keyboard-first shape of Raycast while exposing current and past coding-agent threads, live state, messages, file totals, replies, and native handoff.
 
