@@ -7,6 +7,7 @@ import {
   usageVisualDimensions,
   usageVisualDisplayDimensions,
   usageVisualMarkdown,
+  versionedUsageVisualPath,
 } from "../src/agents/usage-visual-types";
 import { formatDurationMinutes, usageReportMarkdown } from "../src/agents/usage";
 import { parseClaudeRateLimitEvent } from "../src/claude/quota-types";
@@ -79,6 +80,15 @@ test("renders usage visuals at a platform-appropriate dashboard width", () => {
   expectedDestination.searchParams.set("raycast-height", "7");
   expectedDestination.searchParams.set("v", "abc123");
   assert.equal(markdown, `![75% remaining](${expectedDestination.href})`);
+});
+
+test("uses content-versioned usage visual paths to bypass the local image cache", () => {
+  const first = versionedUsageVisualPath("/tmp/codex-quota-progress.svg", "first");
+  const second = versionedUsageVisualPath("/tmp/codex-quota-progress.svg", "second");
+
+  assert.equal(first, "/tmp/codex-quota-progress-first.svg");
+  assert.equal(second, "/tmp/codex-quota-progress-second.svg");
+  assert.notEqual(first, second);
 });
 
 test("renders quota bars and recent activity as an agent dashboard", () => {

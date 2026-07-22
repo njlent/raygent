@@ -11,6 +11,7 @@ import {
   usageVisualDisplayDimensions,
   usageVisualDimensions,
   usageVisualMarkdown,
+  versionedUsageVisualPath,
   type UsageVisuals,
 } from "./usage-visual-types";
 
@@ -82,31 +83,35 @@ export async function createUsageVisuals(reports: AgentUsageReport[]): Promise<U
       group.metrics.forEach((metric, metricIndex) => {
         if (!metric.progress) return;
         const key = progressVisualKey(report.id, group.id, metricIndex);
-        const path = join(directory, `${report.id}-${group.id}-${metricIndex}-progress.svg`);
         const svg = progressSvg(metric.progress.remainingPercent, color);
+        const version = visualVersion(svg);
+        const basePath = join(directory, `${report.id}-${group.id}-${metricIndex}-progress.svg`);
+        const path = versionedUsageVisualPath(basePath, version);
         writes.push(writeFile(path, svg, "utf8"));
         visuals.progress[key] = usageVisualMarkdown(
           path,
           displayDimensions.width,
           displayDimensions.progressHeight,
           `${metric.progress.remainingPercent}% remaining`,
-          visualVersion(svg),
+          version,
         );
       });
       if (group.series?.length) {
         const key = seriesVisualKey(report.id, group.id);
-        const path = join(directory, `${report.id}-${group.id}-series.svg`);
         const svg = seriesSvg(
           group.series.map((point) => point.value),
           color,
         );
+        const version = visualVersion(svg);
+        const basePath = join(directory, `${report.id}-${group.id}-series.svg`);
+        const path = versionedUsageVisualPath(basePath, version);
         writes.push(writeFile(path, svg, "utf8"));
         visuals.series[key] = usageVisualMarkdown(
           path,
           displayDimensions.width,
           displayDimensions.seriesHeight,
           `${group.title} activity chart`,
-          visualVersion(svg),
+          version,
         );
       }
     }

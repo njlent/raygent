@@ -1,3 +1,4 @@
+import { extname } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export type UsageVisuals = {
@@ -36,6 +37,13 @@ export function usageVisualMarkdown(
   destination.searchParams.set("raycast-height", String(height));
   destination.searchParams.set("v", version);
   return `![${alt}](${destination.href})`;
+}
+
+export function versionedUsageVisualPath(path: string, version: string): string {
+  const extension = extname(path);
+  return extension
+    ? `${path.slice(0, -extension.length)}-${version}${extension}`
+    : `${path}-${version}`;
 }
 
 export function progressVisualKey(reportId: string, groupId: string, metricIndex: number): string {
