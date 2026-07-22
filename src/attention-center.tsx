@@ -442,6 +442,11 @@ export default function AttentionCenterCommand() {
           icon={Icon.List}
           onAction={() => launchCommand({ name: "threads", type: LaunchType.UserInitiated })}
         />
+        <MenuBarExtra.Item
+          title="raygent usage"
+          icon={Icon.Gauge}
+          onAction={() => launchCommand({ name: "usage", type: LaunchType.UserInitiated })}
+        />
         {anyAgentEnabled ? (
           <MenuBarExtra.Item
             title="New Agent Task"
