@@ -28,7 +28,7 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 
 - Choose enabled agents during first-run onboarding or later in extension settings, then browse their history in one project-grouped view or in dedicated source views, including archived Codex and OpenCode sessions.
 - Start harness-specific tasks with a project, task name, local context, and model, effort or variant, and permission choices discovered from the installed tools.
-- Track live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states. Tasks needing attention are prioritized in the main list and monitored from the macOS menu-bar Attention Center.
+- Track live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states. Tasks needing attention are prioritized in the main list and monitored from the macOS menu-bar Attention Center, where thread clicks can open in raygent (the default), Codex App, or the corresponding CLI session in Terminal; OpenCode defaults to its CLI session.
 - Read live, newest-first conversations and reply to idle sessions, steer supported running turns, stop work, approve Codex requests, and answer Codex questions without leaving Raycast.
 - Inspect tool activity, command output, reasoning summaries, changed files, Codex diffs, and repository status without cluttering the conversation feed.
 - Stream Claude Code and OpenCode turns started by raygent, and continue their idle sessions using persisted session IDs.

@@ -28,6 +28,8 @@ type ExtensionPreferences = {
   "includeSubagents": boolean,
   /** Attention Center - Prioritize tasks needing approval or input and show the menu-bar monitor. */
   "attentionCenter": boolean,
+  /** Attention Center Thread Click - Choose whether clicking a thread opens it in raygent or in its agent app or terminal. */
+  "attentionThreadAction": "raygent" | "agent",
   /** Agent Notifications - Notify when tasks need attention, complete, or fail. */
   "attentionNotifications": boolean,
   /** Recent Active Threads - Number of previously active threads kept in the Attention Center menu. */

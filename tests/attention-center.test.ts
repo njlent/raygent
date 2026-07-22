@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  attentionThreadTarget,
   effectiveAttentionStatus,
   groupAttentionEntriesByProject,
   selectAttentionEntries,
@@ -16,6 +17,20 @@ function entry(
 ): AttentionActivityEntry {
   return { key, updatedAt, status };
 }
+
+test("opens Attention Center threads in raygent by default", () => {
+  assert.equal(attentionThreadTarget("codex-app"), "raygent");
+  assert.equal(attentionThreadTarget("codex-cli", "raygent"), "raygent");
+  assert.equal(attentionThreadTarget("claude-code"), "raygent");
+  assert.equal(attentionThreadTarget("opencode"), "raygent");
+});
+
+test("routes Attention Center threads to their configured app or terminal", () => {
+  assert.equal(attentionThreadTarget("codex-app", "agent"), "codex-app");
+  assert.equal(attentionThreadTarget("codex-cli", "agent"), "terminal");
+  assert.equal(attentionThreadTarget("claude-code", "agent"), "terminal");
+  assert.equal(attentionThreadTarget("opencode", "agent"), "terminal");
+});
 
 test("shows approval and working tasks as active", () => {
   const working = entry("working", 3, { type: "active", activeFlags: [] });

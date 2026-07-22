@@ -138,6 +138,7 @@ export type Preferences = {
   threadLimit: string;
   includeSubagents?: boolean;
   attentionCenter?: boolean;
+  attentionThreadAction?: "raygent" | "agent";
   attentionNotifications?: boolean;
   attentionRecentCount?: string;
   groupByProject?: boolean;

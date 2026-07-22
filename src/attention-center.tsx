@@ -7,6 +7,7 @@ import {
   Toast,
   getPreferenceValues,
   launchCommand,
+  open,
   showToast,
 } from "@raycast/api";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -15,22 +16,25 @@ import {
   effectiveAttentionStatus,
   groupAttentionEntriesByProject,
   selectAttentionEntries,
+  attentionThreadTarget,
   updateRecentActivity,
   type RecentActivity,
 } from "./agents/attention";
+import { projectName } from "./agents/platform";
+import { hasEnabledAgents, isAgentSourceEnabled } from "./agents/preferences";
 import { codexThreadSource, sourceLabel, type AgentSource } from "./agents/source";
 import { sortNewestFirst } from "./agents/sort";
 import type { ControllerClients } from "./codex/controller";
-import { connectController } from "./codex/controller";
+import { connectController, resumeCodexInTerminal } from "./codex/controller";
 import { getDesktopIpc } from "./codex/desktop-ipc-client";
 import { presentStatus, threadTitle } from "./codex/presentation";
 import type { CodexThread, Preferences, ThreadStatus } from "./codex/types";
 import { loadClaudeThreads } from "./claude/history";
+import { resumeClaudeInTerminal } from "./claude/runner";
 import type { ClaudeThread } from "./claude/types";
 import { loadOpenCodeThreads } from "./opencode/history";
+import { resumeOpenCodeInTerminal } from "./opencode/runner";
 import type { OpenCodeThread } from "./opencode/types";
-import { projectName } from "./agents/platform";
-import { hasEnabledAgents, isAgentSourceEnabled } from "./agents/preferences";
 
 const STATUS_STORAGE_KEY = "attention-center-statuses-v1";
 const RECENT_STORAGE_KEY = "attention-center-recent-v1";
@@ -45,6 +49,9 @@ type AttentionEntry = {
   source: AgentSource;
   status: ThreadStatus;
   updatedAt: number;
+  codex?: CodexThread;
+  claude?: ClaudeThread;
+  openCode?: OpenCodeThread;
 };
 
 function statusKey(status: ThreadStatus): string {
@@ -340,6 +347,7 @@ export default function AttentionCenterCommand() {
             source: codexThreadSource(thread),
             status: effectiveAttentionStatus(thread.status, desktopStatuses[thread.id]),
             updatedAt: thread.updatedAt,
+            codex: thread,
           })),
         ...claudeThreads.map((thread) => ({
           key: `claude:${thread.id}`,
@@ -349,6 +357,7 @@ export default function AttentionCenterCommand() {
           source: "claude-code" as const,
           status: thread.status,
           updatedAt: thread.updatedAt,
+          claude: thread,
         })),
         ...openCodeThreads.map((thread) => ({
           key: `opencode:${thread.id}`,
@@ -358,6 +367,7 @@ export default function AttentionCenterCommand() {
           source: "opencode" as const,
           status: thread.status,
           updatedAt: thread.updatedAt,
+          openCode: thread,
         })),
       ]),
     [claudeThreads, codexThreads, desktopStatuses, openCodeThreads, preferences],
@@ -388,11 +398,36 @@ export default function AttentionCenterCommand() {
       : "prism_icon.svg";
 
   async function openEntry(entry: AttentionEntry) {
-    await launchCommand({
-      name: "threads",
-      type: LaunchType.UserInitiated,
-      context: { threadKey: entry.key },
-    });
+    try {
+      const target = attentionThreadTarget(entry.source, preferences.attentionThreadAction);
+      if (target === "raygent") {
+        await launchCommand({
+          name: "threads",
+          type: LaunchType.UserInitiated,
+          context: { threadKey: entry.key },
+        });
+        return;
+      }
+      if (target === "codex-app") {
+        await open(`codex://threads/${entry.id}`);
+        return;
+      }
+      if (entry.codex) {
+        await resumeCodexInTerminal(entry.codex, preferences);
+      } else if (entry.claude) {
+        await resumeClaudeInTerminal(entry.claude, preferences);
+      } else if (entry.openCode) {
+        await resumeOpenCodeInTerminal(entry.openCode, preferences);
+      } else {
+        throw new Error("Terminal resume details are unavailable");
+      }
+    } catch (cause) {
+      await showToast({
+        style: Toast.Style.Failure,
+        title: `Could not open ${sourceLabel(entry.source)}`,
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
   }
 
   function renderEntry(entry: AttentionEntry) {

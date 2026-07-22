@@ -192,6 +192,24 @@
       "label": "Enable attention center"
     },
     {
+      "name": "attentionThreadAction",
+      "title": "Attention Center Thread Click",
+      "description": "Choose whether clicking a thread opens it in raygent or in its agent app or terminal.",
+      "type": "dropdown",
+      "required": true,
+      "default": "raygent",
+      "data": [
+        {
+          "title": "Open in raygent",
+          "value": "raygent"
+        },
+        {
+          "title": "Open in Agent App or Terminal",
+          "value": "agent"
+        }
+      ]
+    },
+    {
       "name": "attentionNotifications",
       "title": "Agent Notifications",
       "description": "Notify when tasks need attention, complete, or fail.",

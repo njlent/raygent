@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Added an Attention Center setting to open clicked threads in raygent by default or directly in Codex App or their corresponding terminal session, with OpenCode routed to its CLI.
+- Added a `raygent usage` shortcut to the Attention Center menu, directly below `Open raygent`.
+- Fixed stale usage bars and activity charts after refresh by giving each changed visual a content-versioned local filename.
 - Added a `raygent usage` dashboard with CodexBar-style quota bars and recent activity charts, live Codex account quota and token activity, live Claude Code plan limits from the existing local login plus deduplicated transcript usage, and OpenCode session, model, token, cache, and cost totals; diagnostics now displays the same complete values.
 - Fixed usage dashboard bars and activity charts to use platform-appropriate detail-pane dimensions, with compact Windows visuals, full-width macOS visuals, and cache-busted refreshes.
 - Tightened vertical spacing above and below usage quota bars.

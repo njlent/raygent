@@ -1,6 +1,7 @@
 import type { ThreadStatus } from "../codex/types";
 import { effectiveDesktopListStatus } from "../codex/desktop-ipc-client";
 import { projectName } from "./platform";
+import type { AgentSource } from "./source";
 
 export type AttentionActivityEntry = {
   key: string;
@@ -9,6 +10,19 @@ export type AttentionActivityEntry = {
 };
 
 export type RecentActivity = Record<string, number>;
+
+export type AttentionThreadAction = "raygent" | "agent";
+
+export type AttentionThreadTarget = "raygent" | "codex-app" | "terminal";
+
+export function attentionThreadTarget(
+  source: AgentSource,
+  action?: AttentionThreadAction,
+): AttentionThreadTarget {
+  if (action !== "agent") return "raygent";
+  if (source === "codex-app") return "codex-app";
+  return "terminal";
+}
 
 export function isActiveEntry(entry: AttentionActivityEntry): boolean {
   return entry.status.type === "active";
