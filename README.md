@@ -60,6 +60,7 @@ npm run dev
 ```
 
 Open Raycast and run **raygent**. `npm run dev` imports the commands and keeps them hot-reloaded.
+After a Raycast update, run `npm run dev` again if a command reports **Missing executable**; this rebuilds and re-registers the development extension.
 
 If Codex is installed somewhere unusual, set **Codex Executable** in Raycast → Extensions → raygent. The default lookup order is:
 
