@@ -24,6 +24,8 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 > [!IMPORTANT]
 > This extension is still in development and neither feature complete nor stable.
 
+<img src="assets/screenshot.png"/>
+
 ## Current state
 
 - Choose enabled agents during first-run onboarding or later in extension settings, then browse their history in one project-grouped view or in dedicated source views, including archived Codex and OpenCode sessions.
