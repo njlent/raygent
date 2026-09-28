@@ -16,7 +16,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { CodexThread, LiveThread, Preferences, ThreadStatus } from "./codex/types";
-import { effectiveDesktopListStatus, shouldRetainDesktopFollow } from "./codex/desktop-ipc-client";
+import {
+  desktopThreadKey,
+  effectiveDesktopListStatus,
+  LOCAL_CODEX_HOST_ID,
+  shouldRetainDesktopFollow,
+} from "./codex/desktop-ipc-client";
 import type { ControllerClients } from "./codex/controller";
 import { connectController, isApprovalRequest, resumeCodexInTerminal } from "./codex/controller";
 import { presentStatus, threadTitle } from "./codex/presentation";
@@ -36,6 +41,11 @@ import { NewTaskForm } from "./new-task-form";
 import { projectName } from "./agents/platform";
 import { APPROVE_ONCE_SHORTCUT, APPROVE_SESSION_SHORTCUT } from "./agents/shortcuts";
 import { hasEnabledAgents, isAgentSourceEnabled } from "./agents/preferences";
+import {
+  codexRemoteEntryKey,
+  loadCodexRemoteThreads,
+  type CodexRemoteThread,
+} from "./codex/remote-catalog";
 
 export type ThreadScope = "all" | AgentSource;
 
@@ -49,6 +59,8 @@ type Entry = {
   updatedAt: number;
   status: ThreadStatus;
   archived?: boolean;
+  hostId?: string;
+  hostLabel?: string;
   codex?: CodexThread;
   live?: LiveThread;
   claude?: ClaudeThread;
@@ -62,6 +74,7 @@ const CODEX_CLI_SOURCES = ["cli", "exec"];
 
 function titleForScope(scope: ThreadScope): string {
   if (scope === "all") return "raygent";
+  if (scope === "codex-remote") return "raygent remote";
   if (scope === "codex-app") return "Codex App Threads";
   if (scope === "codex-cli") return "Codex CLI Threads";
   if (scope === "opencode") return "OpenCode Threads";
@@ -89,15 +102,21 @@ function AgentThreadDetail(props: { entry: Entry; preferences: Preferences }) {
       initialThread={props.entry.codex!}
       initialLive={props.entry.live}
       preferences={props.preferences}
-      surface={props.entry.source as "codex-app" | "codex-cli"}
+      surface={props.entry.source === "codex-cli" ? "codex-cli" : "codex-app"}
+      hostId={props.entry.hostId}
+      hostLabel={props.entry.hostLabel}
     />
   );
 }
 
-export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKey?: string }) {
+export function AgentThreadsCommand(props: {
+  scope: ThreadScope;
+  initialThreadKey?: string;
+}) {
   const preferences = useMemo(() => getPreferenceValues<Preferences>(), []);
   const { push } = useNavigation();
   const [codexThreads, setCodexThreads] = useState<CodexThread[]>([]);
+  const [remoteCodexThreads, setRemoteCodexThreads] = useState<CodexRemoteThread[]>([]);
   const [claudeThreads, setClaudeThreads] = useState<ClaudeThread[]>([]);
   const [openCodeThreads, setOpenCodeThreads] = useState<OpenCodeThread[]>([]);
   const [liveThreads, setLiveThreads] = useState<Record<string, LiveThread>>({});
@@ -117,10 +136,13 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
   const wantsCodexApp =
     (props.scope === "all" || props.scope === "codex-app") &&
     isAgentSourceEnabled(preferences, "codex-app");
+  const wantsCodexRemote =
+    props.scope === "codex-remote" && isAgentSourceEnabled(preferences, "codex-remote");
   const wantsCodexCli =
     (props.scope === "all" || props.scope === "codex-cli") &&
     isAgentSourceEnabled(preferences, "codex-cli");
   const wantsCodex = wantsCodexApp || wantsCodexCli;
+  const needsCodexConnection = wantsCodex || wantsCodexRemote;
   const wantsClaude =
     (props.scope === "all" || props.scope === "claude-code") &&
     isAgentSourceEnabled(preferences, "claude-code");
@@ -152,6 +174,19 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
             })
             .catch((cause) => {
               failures.push(`Codex: ${cause instanceof Error ? cause.message : String(cause)}`);
+            }),
+        );
+      }
+
+      if (wantsCodexRemote) {
+        jobs.push(
+          Promise.resolve()
+            .then(() => loadCodexRemoteThreads(limit))
+            .then(setRemoteCodexThreads)
+            .catch((cause) => {
+              failures.push(
+                `Codex Remote: ${cause instanceof Error ? cause.message : String(cause)}`,
+              );
             }),
         );
       }
@@ -203,6 +238,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
       wantsCodex,
       wantsCodexApp,
       wantsCodexCli,
+      wantsCodexRemote,
       wantsOpenCode,
     ],
   );
@@ -210,14 +246,14 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
   useEffect(() => {
     let active = true;
 
-    if (!wantsCodex) {
+    if (!needsCodexConnection) {
       void load();
       return () => {
         active = false;
       };
     }
 
-    void connectController(preferences, { connectDesktop: wantsCodexApp })
+    void connectController(preferences, { connectDesktop: wantsCodexApp || wantsCodexRemote })
       .then(async (connected) => {
         if (!active) return;
         clientsRef.current = connected;
@@ -226,46 +262,45 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
       })
       .catch((cause) => {
         if (!active) return;
-        if (wantsClaude || wantsOpenCode) void load();
-        else {
-          setError(cause instanceof Error ? cause.message : String(cause));
-          setIsLoading(false);
-        }
+        setError(cause instanceof Error ? cause.message : String(cause));
+        void load();
       });
 
     return () => {
       active = false;
     };
-  }, [load, preferences, wantsClaude, wantsCodex, wantsOpenCode]);
+  }, [load, needsCodexConnection, preferences, wantsCodexApp, wantsCodexRemote]);
 
   useEffect(() => {
     if (!clients?.desktop) return;
     const desktop = clients.desktop;
     const onLiveThread = (live: LiveThread) => {
+      const key = desktopThreadKey(live.threadId, live.hostId);
       const liveStatus = live.state.threadRuntimeStatus;
       const retain = shouldRetainDesktopFollow(liveStatus);
       if (retain) {
-        if (!retainedActiveFollows.current.has(live.threadId)) {
-          retainedActiveFollows.current.set(live.threadId, desktop.follow(live.threadId));
+        if (!retainedActiveFollows.current.has(key)) {
+          retainedActiveFollows.current.set(key, desktop.follow(live.threadId, live.hostId));
         }
       }
       if (liveStatus) {
         setLastKnownDesktopStatuses((current) => ({
           ...current,
-          [live.threadId]: liveStatus,
+          [key]: liveStatus,
         }));
       }
-      setLiveThreads((current) => ({ ...current, [live.threadId]: live }));
+      setLiveThreads((current) => ({ ...current, [key]: live }));
       if (!retain) {
-        retainedActiveFollows.current.get(live.threadId)?.();
-        retainedActiveFollows.current.delete(live.threadId);
+        retainedActiveFollows.current.get(key)?.();
+        retainedActiveFollows.current.delete(key);
       }
     };
-    const onLiveThreadRemoved = (threadId: string) => {
+    const onLiveThreadRemoved = (threadId: string, hostId: string) => {
+      const key = desktopThreadKey(threadId, hostId);
       setLiveThreads((current) => {
-        if (!current[threadId]) return current;
+        if (!current[key]) return current;
         const next = { ...current };
-        delete next[threadId];
+        delete next[key];
         return next;
       });
     };
@@ -279,17 +314,24 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
     };
   }, [clients]);
 
-  const selectedDesktopThreadId = useMemo(() => {
-    if (!selectedEntryId?.startsWith("codex:")) return undefined;
-    const threadId = selectedEntryId.slice("codex:".length);
-    const thread = codexThreads.find((candidate) => candidate.id === threadId);
-    return thread && codexThreadSource(thread) === "codex-app" ? threadId : undefined;
-  }, [codexThreads, selectedEntryId]);
+  const selectedDesktopThread = useMemo(() => {
+    if (selectedEntryId?.startsWith("codex:")) {
+      const threadId = selectedEntryId.slice("codex:".length);
+      const thread = codexThreads.find((candidate) => candidate.id === threadId);
+      if (thread && codexThreadSource(thread) === "codex-app") {
+        return { threadId, hostId: LOCAL_CODEX_HOST_ID };
+      }
+    }
+    const remote = remoteCodexThreads.find(
+      (candidate) => codexRemoteEntryKey(candidate) === selectedEntryId,
+    );
+    return remote ? { threadId: remote.thread.id, hostId: remote.hostId } : undefined;
+  }, [codexThreads, remoteCodexThreads, selectedEntryId]);
 
   useEffect(() => {
-    if (!clients?.desktop || !selectedDesktopThreadId) return;
-    return clients.desktop.follow(selectedDesktopThreadId);
-  }, [clients, selectedDesktopThreadId]);
+    if (!clients?.desktop || !selectedDesktopThread) return;
+    return clients.desktop.follow(selectedDesktopThread.threadId, selectedDesktopThread.hostId);
+  }, [clients, selectedDesktopThread]);
 
   useEffect(() => {
     const timer = setInterval(() => void load(clients), 5_000);
@@ -305,7 +347,9 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
     const codex = codexThreads
       .filter((thread) => isAgentSourceEnabled(preferences, codexThreadSource(thread)))
       .map((thread): Entry => {
-        const live = liveThreads[thread.id];
+        const desktopKey = desktopThreadKey(thread.id);
+        const live = liveThreads[desktopKey];
+        const liveStatus = live?.state.threadRuntimeStatus;
         return {
           key: `codex:${thread.id}`,
           source: codexThreadSource(thread),
@@ -316,14 +360,36 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
           updatedAt: thread.updatedAt,
           status: effectiveDesktopListStatus(
             thread.status,
-            live?.state.threadRuntimeStatus,
-            lastKnownDesktopStatuses[thread.id],
+            liveStatus,
+            lastKnownDesktopStatuses[desktopKey],
           ),
           archived: thread.archived,
           codex: thread,
           live,
         };
       });
+    const remoteCodex = remoteCodexThreads.map((remote): Entry => {
+      const desktopKey = desktopThreadKey(remote.thread.id, remote.hostId);
+      const live = liveThreads[desktopKey];
+      return {
+        key: codexRemoteEntryKey(remote),
+        source: "codex-remote",
+        id: remote.thread.id,
+        title: threadTitle(remote.thread),
+        preview: remote.thread.preview,
+        cwd: remote.thread.cwd,
+        updatedAt: remote.thread.updatedAt,
+        status: effectiveDesktopListStatus(
+          remote.thread.status,
+          live?.state.threadRuntimeStatus,
+          lastKnownDesktopStatuses[desktopKey],
+        ),
+        hostId: remote.hostId,
+        hostLabel: remote.hostLabel,
+        codex: remote.thread,
+        live,
+      };
+    });
     const claude = claudeThreads.map((thread): Entry => ({
       key: `claude:${thread.id}`,
       source: "claude-code",
@@ -348,7 +414,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
       openCode: thread,
     }));
     const limit = Number(preferences.threadLimit || 50);
-    return sortNewestFirst([...codex, ...claude, ...openCode])
+    return sortNewestFirst([...codex, ...remoteCodex, ...claude, ...openCode])
       .filter((entry) => matchesThreadFilter(entry, filter))
       .slice(0, limit);
   }, [
@@ -358,6 +424,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
     lastKnownDesktopStatuses,
     liveThreads,
     openCodeThreads,
+    remoteCodexThreads,
     preferences.threadLimit,
   ]);
   const projects = useMemo(
@@ -365,13 +432,14 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
       [
         ...new Set([
           ...codexThreads.map((thread) => thread.cwd),
+          ...remoteCodexThreads.map((remote) => remote.thread.cwd),
           ...claudeThreads.map((thread) => thread.cwd),
           ...openCodeThreads.map((thread) => thread.cwd),
         ]),
       ]
         .filter(Boolean)
         .sort((left, right) => left.localeCompare(right)),
-    [claudeThreads, codexThreads, openCodeThreads],
+    [claudeThreads, codexThreads, openCodeThreads, remoteCodexThreads],
   );
 
   useEffect(() => {
@@ -384,10 +452,12 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
   }, [entries, preferences, props.initialThreadKey, push]);
 
   async function retryLoad() {
-    if (wantsCodex && !clients) {
+    if (needsCodexConnection && !clients) {
       setIsLoading(true);
       try {
-        const connected = await connectController(preferences, { connectDesktop: wantsCodexApp });
+        const connected = await connectController(preferences, {
+          connectDesktop: wantsCodexApp || wantsCodexRemote,
+        });
         clientsRef.current = connected;
         setClients(connected);
         await load(connected, true);
@@ -409,6 +479,8 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
   async function openEntry(entry: Entry) {
     try {
       if (entry.source === "codex-app") {
+        await open(`codex://threads/${entry.id}`);
+      } else if (entry.source === "codex-remote") {
         await open(`codex://threads/${entry.id}`);
       } else if (entry.codex) {
         await resumeCodexInTerminal(entry.codex, preferences);
@@ -449,6 +521,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
   function renderEntry(entry: Entry) {
     const status = presentStatus(entry.status);
     const project = projectName(entry.cwd);
+    const subtitle = entry.hostLabel ? `${project} · ${entry.hostLabel}` : project;
     const sourceAccessory =
       props.scope === "all"
         ? [{ icon: sourceIcon(entry.source), tooltip: sourceLabel(entry.source) }]
@@ -457,14 +530,14 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
     const answerApproval = (decision: "accept" | "acceptForSession" | "decline") => {
       if (!approval || !clients?.desktop) return;
       const kind = approval.method.includes("commandExecution") ? "command" : "file";
-      return clients.desktop.answerApproval(entry.id, approval.id, kind, decision);
+      return clients.desktop.answerApproval(entry.id, approval.id, kind, decision, entry.hostId);
     };
     return (
       <List.Item
         key={entry.key}
         id={entry.key}
         title={entry.title}
-        subtitle={project}
+        subtitle={subtitle}
         keywords={[
           entry.preview,
           entry.cwd,
@@ -472,6 +545,7 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
           project,
           sourceLabel(entry.source),
           entry.archived ? "archived" : "",
+          entry.hostLabel ?? "",
         ]}
         icon={{ source: status.icon, tintColor: status.color }}
         accessories={[
@@ -524,12 +598,16 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
               title={
                 entry.source === "codex-app"
                   ? "Open in Codex App"
-                  : entry.source === "opencode"
-                    ? "Open in OpenCode App"
-                    : "Resume in Terminal"
+                  : entry.source === "codex-remote"
+                    ? "Open in ChatGPT"
+                    : entry.source === "opencode"
+                      ? "Open in OpenCode App"
+                      : "Resume in Terminal"
               }
               icon={
-                entry.source === "codex-app" || entry.source === "opencode"
+                entry.source === "codex-app" ||
+                entry.source === "codex-remote" ||
+                entry.source === "opencode"
                   ? Icon.AppWindow
                   : Icon.Terminal
               }
@@ -565,7 +643,11 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
     <List
       navigationTitle={navigationTitle}
       isLoading={isLoading}
-      searchBarPlaceholder="Search current and past agent threads…"
+      searchBarPlaceholder={
+        props.scope === "codex-remote"
+          ? "Search remote Codex threads…"
+          : "Search current and past agent threads…"
+      }
       selectedItemId={selectedEntryId}
       onSelectionChange={(id) => setSelectedEntryId(id ?? undefined)}
       searchBarAccessory={
@@ -648,7 +730,11 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
         />
       ) : error && entries.length === 0 ? (
         <List.EmptyView
-          title="Agent Histories Unavailable"
+          title={
+            props.scope === "codex-remote"
+              ? "Remote Threads Unavailable"
+              : "Agent Histories Unavailable"
+          }
           description={error}
           icon={{ source: Icon.ExclamationMark, tintColor: Color.Red }}
           actions={
@@ -659,9 +745,13 @@ export function AgentThreadsCommand(props: { scope: ThreadScope; initialThreadKe
         />
       ) : entries.length === 0 ? (
         <List.EmptyView
-          title="No Matching Threads"
-          description="Change the filter or start a session in Codex, Claude Code, or OpenCode."
-          icon={Icon.Message}
+          title={props.scope === "codex-remote" ? "No Remote Threads" : "No Matching Threads"}
+          description={
+            props.scope === "codex-remote"
+              ? "Connect a remote host in ChatGPT, then start a Codex thread there."
+              : "Change the filter or start a session in Codex, Claude Code, or OpenCode."
+          }
+          icon={props.scope === "codex-remote" ? Icon.Network : Icon.Message}
         />
       ) : (
         <>

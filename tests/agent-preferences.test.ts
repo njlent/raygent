@@ -13,8 +13,13 @@ const defaults = { threadLimit: "50" } satisfies Preferences;
 test("keeps every agent enabled when preferences are absent", () => {
   assert.equal(isAgentSourceEnabled(defaults, "codex-app"), true);
   assert.equal(isAgentSourceEnabled(defaults, "codex-cli"), true);
+  assert.equal(isAgentSourceEnabled(defaults, "codex-remote"), true);
   assert.equal(isAgentSourceEnabled(defaults, "claude-code"), true);
   assert.equal(isAgentSourceEnabled(defaults, "opencode"), true);
+});
+
+test("keeps the dedicated remote command independent from local Codex App", () => {
+  assert.equal(isAgentSourceEnabled({ ...defaults, enableCodexApp: false }, "codex-remote"), true);
 });
 
 test("filters new-task harnesses using agent preferences", () => {

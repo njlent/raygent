@@ -25,6 +25,14 @@
       "mode": "view"
     },
     {
+      "name": "remote",
+      "title": "raygent remote",
+      "subtitle": "Codex remote hosts",
+      "description": "Browse and control Codex threads from ChatGPT remote hosts",
+      "icon": "raygent.png",
+      "mode": "view"
+    },
+    {
       "name": "codex-app",
       "title": "Codex App Threads",
       "subtitle": "Desktop tasks",

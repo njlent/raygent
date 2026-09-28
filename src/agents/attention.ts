@@ -20,7 +20,7 @@ export function attentionThreadTarget(
   action?: AttentionThreadAction,
 ): AttentionThreadTarget {
   if (action !== "agent") return "raygent";
-  if (source === "codex-app") return "codex-app";
+  if (source === "codex-app" || source === "codex-remote") return "codex-app";
   return "terminal";
 }
 

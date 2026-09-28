@@ -37,12 +37,15 @@ type ExtensionPreferences = {
   /** Project Grouping - Group the unified thread list by working directory instead of one timeline. */
   "groupByProject": boolean
 }
+
 /** Preferences accessible in all the extension's commands */
 declare type Preferences = ExtensionPreferences
 
 declare namespace Preferences {
   /** Preferences accessible in the `threads` command */
   export type Threads = ExtensionPreferences & {}
+  /** Preferences accessible in the `remote` command */
+  export type Remote = ExtensionPreferences & {}
   /** Preferences accessible in the `codex-app` command */
   export type CodexApp = ExtensionPreferences & {}
   /** Preferences accessible in the `codex-cli` command */
@@ -64,6 +67,8 @@ declare namespace Preferences {
 declare namespace Arguments {
   /** Arguments passed to the `threads` command */
   export type Threads = {}
+  /** Arguments passed to the `remote` command */
+  export type Remote = {}
   /** Arguments passed to the `codex-app` command */
   export type CodexApp = {}
   /** Arguments passed to the `codex-cli` command */
@@ -81,3 +86,4 @@ declare namespace Arguments {
   /** Arguments passed to the `attention-center` command */
   export type AttentionCenter = {}
 }
+

@@ -61,6 +61,7 @@ import { approvalDetails, type ApprovalDetails } from "./codex/approval";
 import { APPROVE_ONCE_SHORTCUT, APPROVE_SESSION_SHORTCUT } from "./agents/shortcuts";
 import { isWindows } from "./agents/platform";
 import { isAgentSourceEnabled } from "./agents/preferences";
+import { LOCAL_CODEX_HOST_ID } from "./codex/desktop-ipc-client";
 
 function CodexActivityInspector(props: { thread: CodexThread; live?: LiveThread }) {
   const markdown = useMemo(
@@ -115,8 +116,12 @@ export function ThreadDetail(props: {
   initialLive?: LiveThread;
   preferences: Preferences;
   surface?: Extract<AgentSource, "codex-app" | "codex-cli">;
+  hostId?: string;
+  hostLabel?: string;
 }) {
   const surface = props.surface ?? "codex-app";
+  const hostId = props.hostId ?? LOCAL_CODEX_HOST_ID;
+  const isRemote = hostId !== LOCAL_CODEX_HOST_ID;
   const [thread, setThread] = useState(props.initialThread);
   const [live, setLive] = useState<LiveThread | undefined>(props.initialLive);
   const [clients, setClients] = useState<ControllerClients>();
@@ -131,6 +136,10 @@ export function ThreadDetail(props: {
   const refresh = useCallback(
     async (controller = clientsRef.current) => {
       if (!controller) return;
+      if (isRemote) {
+        setIsLoading(false);
+        return;
+      }
       try {
         const fresh = await controller.appServer.readThread(thread.id);
         setThread(fresh);
@@ -141,7 +150,7 @@ export function ThreadDetail(props: {
         setIsLoading(false);
       }
     },
-    [thread.id],
+    [isRemote, thread.id],
   );
 
   useEffect(() => {
@@ -158,9 +167,13 @@ export function ThreadDetail(props: {
         controller = connected;
         clientsRef.current = connected;
         setClients(connected);
-        if (surface === "codex-app") releaseFollow = connected.desktop?.follow(thread.id);
+        if (surface === "codex-app") releaseFollow = connected.desktop?.follow(thread.id, hostId);
         onLiveThread = (next: LiveThread) => {
-          if (next.threadId === thread.id) setLive(next);
+          if (next.threadId === thread.id && next.hostId === hostId) {
+            setLive(next);
+            setLoadError(undefined);
+            setIsLoading(false);
+          }
         };
         onNotification = (message: AppServerMessage) => {
           const params = message.params as Record<string, unknown> | undefined;
@@ -180,8 +193,13 @@ export function ThreadDetail(props: {
           }
         };
         connected.desktop?.on("liveThread", onLiveThread);
-        connected.appServer.on("notification", onNotification);
-        connected.appServer.on("serverRequest", onServerRequest);
+        if (!isRemote) {
+          connected.appServer.on("notification", onNotification);
+          connected.appServer.on("serverRequest", onServerRequest);
+        }
+        if (isRemote && !connected.desktop) {
+          setLoadError("Open ChatGPT to connect this remote host.");
+        }
         await refresh(connected);
       })
       .catch((cause) => {
@@ -198,7 +216,7 @@ export function ThreadDetail(props: {
       if (onServerRequest) controller?.appServer.off("serverRequest", onServerRequest);
       releaseFollow?.();
     };
-  }, [props.preferences, refresh, surface, thread.id]);
+  }, [hostId, isRemote, props.preferences, refresh, surface, thread.id]);
 
   useEffect(() => {
     if (!clients || live || thread.status.type !== "active") return;
@@ -207,12 +225,16 @@ export function ThreadDetail(props: {
   }, [clients, live, refresh, thread.status.type]);
 
   useEffect(() => {
+    if (isRemote) {
+      setRepository(null);
+      return;
+    }
     let active = true;
     void loadRepositoryContext(thread.cwd).then((value) => active && setRepository(value));
     return () => {
       active = false;
     };
-  }, [thread.cwd, thread.updatedAt]);
+  }, [isRemote, thread.cwd, thread.updatedAt]);
 
   const status = presentStatus(effectiveStatus(thread, live));
   const working = effectiveStatus(thread, live).type === "active";
@@ -238,7 +260,7 @@ export function ThreadDetail(props: {
   function exportOptions() {
     return {
       title: threadTitle(thread),
-      source: surface === "codex-app" ? "Codex App" : "Codex CLI",
+      source: isRemote ? "Codex Remote" : surface === "codex-app" ? "Codex App" : "Codex CLI",
       cwd: thread.cwd,
       messages,
       repository,
@@ -257,7 +279,7 @@ export function ThreadDetail(props: {
 
   async function sendMessage(text: string, attachments: string[] = []) {
     if (!clients) throw new Error("Codex connection is not ready");
-    await sendThreadMessage(clients, thread.id, text, attachments);
+    await sendThreadMessage(clients, thread.id, text, attachments, hostId);
     await refresh(clients);
   }
 
@@ -318,7 +340,7 @@ export function ThreadDetail(props: {
   ) {
     if (!clients?.desktop || !isApprovalRequest(request)) return;
     const kind = request.method.includes("commandExecution") ? "command" : "file";
-    await clients.desktop.answerApproval(thread.id, request.id, kind, decision);
+    await clients.desktop.answerApproval(thread.id, request.id, kind, decision, hostId);
   }
 
   async function answerDesktopPermissions(
@@ -331,10 +353,15 @@ export function ThreadDetail(props: {
       scope === "decline" || typeof requested !== "object" || requested === null
         ? {}
         : Object.fromEntries(Object.entries(requested).filter(([, value]) => value !== null));
-    await clients.desktop.answerPermissions(thread.id, request.id, {
-      permissions,
-      scope: scope === "session" ? "session" : "turn",
-    });
+    await clients.desktop.answerPermissions(
+      thread.id,
+      request.id,
+      {
+        permissions,
+        scope: scope === "session" ? "session" : "turn",
+      },
+      hostId,
+    );
   }
 
   function answerAppApproval(
@@ -474,7 +501,7 @@ export function ThreadDetail(props: {
                   <RequestInputForm
                     request={request}
                     onSubmit={(answers) =>
-                      clients.desktop!.answerUserInput(thread.id, request.id, answers)
+                      clients.desktop!.answerUserInput(thread.id, request.id, answers, hostId)
                     }
                   />
                 }
@@ -567,17 +594,25 @@ export function ThreadDetail(props: {
             />
           ) : null}
           <Action
-            title={surface === "codex-app" ? "Open in Codex App" : "Resume in Terminal"}
+            title={
+              isRemote
+                ? "Open in ChatGPT"
+                : surface === "codex-app"
+                  ? "Open in Codex App"
+                  : "Resume in Terminal"
+            }
             icon={surface === "codex-app" ? Icon.AppWindow : Icon.Terminal}
             shortcut={Keyboard.Shortcut.Common.OpenWith}
             onAction={openSource}
           />
-          <Action
-            title="Refresh"
-            icon={Icon.ArrowClockwise}
-            shortcut={Keyboard.Shortcut.Common.Refresh}
-            onAction={() => refresh()}
-          />
+          {!isRemote ? (
+            <Action
+              title="Refresh"
+              icon={Icon.ArrowClockwise}
+              shortcut={Keyboard.Shortcut.Common.Refresh}
+              onAction={() => refresh()}
+            />
+          ) : null}
           {repository ? (
             <Action.Push
               title="View Repository Context"
@@ -590,10 +625,12 @@ export function ThreadDetail(props: {
               }
             />
           ) : null}
-          <Action.ShowInFinder
-            title={isWindows ? "Show Project in File Explorer" : "Show Project in Finder"}
-            path={thread.cwd}
-          />
+          {!isRemote ? (
+            <Action.ShowInFinder
+              title={isWindows ? "Show Project in File Explorer" : "Show Project in Finder"}
+              path={thread.cwd}
+            />
+          ) : null}
           {repository?.remoteUrl ? (
             <Action
               title="Open Repository Remote"
@@ -609,7 +646,7 @@ export function ThreadDetail(props: {
           />
         </ActionPanel.Section>
         <ActionPanel.Section title="Export and Handoff">
-          {isAgentSourceEnabled(props.preferences, "claude-code") ? (
+          {!isRemote && isAgentSourceEnabled(props.preferences, "claude-code") ? (
             <Action.Push
               title="Hand off to Claude Code"
               icon="claude.svg"
@@ -624,7 +661,7 @@ export function ThreadDetail(props: {
               }
             />
           ) : null}
-          {isAgentSourceEnabled(props.preferences, "opencode") ? (
+          {!isRemote && isAgentSourceEnabled(props.preferences, "opencode") ? (
             <Action.Push
               title="Hand off to OpenCode"
               icon="opencode.png"
@@ -713,6 +750,13 @@ export function ThreadDetail(props: {
           </>
         ) : null}
         <List.Item.Detail.Metadata.Label title="Project" text={thread.cwd} icon={Icon.Folder} />
+        {props.hostLabel ? (
+          <List.Item.Detail.Metadata.Label
+            title="Host"
+            text={props.hostLabel}
+            icon={Icon.Network}
+          />
+        ) : null}
         {repository ? (
           <List.Item.Detail.Metadata.Label
             title="Git"
@@ -740,9 +784,13 @@ export function ThreadDetail(props: {
           text={
             surface === "codex-cli"
               ? "Codex CLI · app-server"
-              : live
-                ? "Codex desktop · live"
-                : "Codex app-server"
+              : isRemote
+                ? live
+                  ? "ChatGPT remote · live"
+                  : "ChatGPT remote · catalog"
+                : live
+                  ? "Codex desktop · live"
+                  : "Codex app-server"
           }
           icon={live ? Icon.Bolt : Icon.Terminal}
         />
@@ -923,9 +971,13 @@ export function ThreadDetail(props: {
         ))
       ) : (
         <List.EmptyView
-          title="No Messages Yet"
-          description="Type a message above, then press Return to start chatting with Codex."
-          icon={Icon.Message}
+          title={isRemote ? "Remote Thread Catalog" : "No Messages Yet"}
+          description={
+            isRemote
+              ? `Open ChatGPT and connect ${props.hostLabel ?? "the remote host"} to load messages and control this thread.`
+              : "Type a message above, then press Return to start chatting with Codex."
+          }
+          icon={isRemote ? Icon.Network : Icon.Message}
           actions={actions()}
         />
       )}

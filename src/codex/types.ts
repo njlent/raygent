@@ -121,6 +121,7 @@ export type DesktopConversationState = {
 };
 
 export type LiveThread = {
+  hostId: string;
   threadId: string;
   ownerClientId: string;
   revision: number;

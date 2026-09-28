@@ -17,7 +17,7 @@
 </div>
 <br/>
 
-Native Raycast control surface for Codex App, Codex CLI, Claude Code, and OpenCode App/CLI on macOS and Windows. Fully local, no auth needed.
+Native Raycast control surface for Codex App, Codex CLI, Claude Code, and OpenCode App/CLI on macOS and Windows. Local-first, with no separate raygent account.
 
 raygent keeps the fast, keyboard-first shape of Raycast while exposing current and past coding-agent threads, live state, messages, file totals, replies, and native handoff.
 
@@ -27,6 +27,7 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 ## Current state
 
 - Choose enabled agents during first-run onboarding or later in extension settings, then browse their history in one project-grouped view or in dedicated source views, including archived Codex and OpenCode sessions.
+- Browse Codex threads from ChatGPT remote hosts in the dedicated **raygent remote** command. Catalog entries remain visible while disconnected; when ChatGPT owns a connected host, raygent can load the live conversation, reply, steer, stop, and handle approvals or questions.
 - Start harness-specific tasks with a project, task name, local context, and model, effort or variant, and permission choices discovered from the installed tools.
 - Track live `Working`, `Needs approval`, `Needs input`, `Ready`, `Idle`, and `Error` states. Tasks needing attention are prioritized in the main list and monitored from the macOS menu-bar Attention Center, where thread clicks can open in raygent (the default), Codex App, or the corresponding CLI session in Terminal; OpenCode defaults to its CLI session.
 - Read live, newest-first conversations and reply to idle sessions, steer supported running turns, stop work, approve Codex requests, and answer Codex questions without leaving Raycast.
@@ -41,7 +42,8 @@ raygent keeps the fast, keyboard-first shape of Raycast while exposing current a
 
 - macOS or Windows
 - [Raycast](https://www.raycast.com/) with extension development enabled
-- The current Codex desktop app, or a compatible `codex` CLI
+- The current ChatGPT/Codex desktop app, or a compatible `codex` CLI
+- For remote Codex threads, a remote host configured in ChatGPT; ChatGPT must be running and connected for live messages and control
 - Claude Code for Claude session replies and Terminal resume; history browsing works from `~/.claude/projects`
 - OpenCode CLI for OpenCode history, replies, and Terminal resume; OpenCode Desktop for native app handoff
 - Node.js 22.22.2 or newer for development
@@ -81,10 +83,11 @@ OpenCode Desktop is detected in `/Applications/OpenCode.app` on macOS and standa
 
 ## Architecture
 
-raygent uses four local transports:
+raygent uses local transports plus ChatGPT's authenticated remote-host bridge:
 
 - **Codex app-server JSON-RPC** provides typed thread listing, persisted history, idle-thread resume, and a message/turn protocol.
 - **Codex desktop IPC** attaches as a follower to threads currently owned by the desktop app. It receives snapshots and patches, then routes steering, interruption, approvals, and user input back to the owner through a user-owned Unix socket on macOS or a local named pipe on Windows.
+- **ChatGPT remote-host catalog and desktop bridge** read the local thread catalog in `~/.codex/sqlite` without modifying it, then use the same host-aware desktop follower connection for live history and control. ChatGPT owns the remote connection and authentication; raygent does not read or copy relay credentials.
 - **Claude Code JSONL history** provides local session discovery, titles, chat messages, models, hidden tool activity, and Edit/Write file totals. An incremental cache and recursive file watcher avoid rescanning unchanged histories. Idle sessions resume through the installed Claude Code CLI.
 - **OpenCode CLI and SQLite history** use the documented `db`, `export`, `models`, and JSON `run` commands for all-project discovery, conversations, active-state hints, activity, file totals, streaming, replies, interruption, and Terminal resume. OpenCode Desktop and CLI share this local history; native deep links open the corresponding project or a prefilled new-session draft in the app.
 
@@ -92,7 +95,7 @@ Usage collection never stores or forwards agent credentials. Codex account value
 
 The desktop IPC bridge is deliberately isolated in [`src/codex/desktop-ipc-client.ts`](src/codex/desktop-ipc-client.ts). It verifies Unix-socket ownership on macOS and connects to Codex's OS-protected local named pipe on Windows. No account tokens or credentials are read, stored, or forwarded.
 
-The app-server API is currently marked experimental by Codex, and the desktop follower protocol is not a public compatibility contract. A Codex app update may require a small protocol-version update in `METHOD_VERSIONS`.
+The app-server API is currently marked experimental by Codex, and the desktop follower protocol and remote-host catalog are not public compatibility contracts. A ChatGPT/Codex app update may require a small adapter or protocol-version update.
 
 ## Development
 
@@ -106,7 +109,8 @@ npm run build
 
 ## Current limits
 
-- Local threads only; remote hosts are not supported.
+- Remote-host support currently covers Codex through ChatGPT. Claude Code and OpenCode remote-host catalogs are not supported.
+- Disconnected Codex remote threads are catalog-only. Live messages, status, replies, steering, interruption, approvals, and questions require ChatGPT to be running with that host connected.
 - The menu-bar Attention Center is macOS-only because Raycast menu-bar commands are unavailable on Windows; attention grouping remains available in the main list.
 - Context handling varies by harness: Codex receives native file and image mentions, OpenCode CLI receives `--file` attachments, and Claude Code or OpenCode App receive selected paths in the prompt.
 - Claude Code and OpenCode sessions already active outside raygent are read-only to avoid concurrent writers. Resume them in their existing terminal or app; raygent-started turns remain streamable and stoppable.

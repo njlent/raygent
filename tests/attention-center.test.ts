@@ -27,6 +27,7 @@ test("opens Attention Center threads in raygent by default", () => {
 
 test("routes Attention Center threads to their configured app or terminal", () => {
   assert.equal(attentionThreadTarget("codex-app", "agent"), "codex-app");
+  assert.equal(attentionThreadTarget("codex-remote", "agent"), "codex-app");
   assert.equal(attentionThreadTarget("codex-cli", "agent"), "terminal");
   assert.equal(attentionThreadTarget("claude-code", "agent"), "terminal");
   assert.equal(attentionThreadTarget("opencode", "agent"), "terminal");

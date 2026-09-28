@@ -2,6 +2,7 @@ import type { NewTaskSource, Preferences } from "../codex/types";
 import type { AgentSource } from "./source";
 
 export function isAgentSourceEnabled(preferences: Preferences, source: AgentSource): boolean {
+  if (source === "codex-remote") return true;
   if (source === "codex-app") return preferences.enableCodexApp !== false;
   if (source === "codex-cli") return preferences.enableCodexCli !== false;
   if (source === "claude-code") return preferences.enableClaudeCode !== false;

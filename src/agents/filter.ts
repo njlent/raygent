@@ -16,6 +16,7 @@ export function matchesThreadFilter(
   if (
     filter === "codex-app" ||
     filter === "codex-cli" ||
+    filter === "codex-remote" ||
     filter === "claude-code" ||
     filter === "opencode"
   )

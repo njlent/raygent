@@ -15,7 +15,7 @@ import {
   findCodexExecutable,
   getAppServer,
 } from "./app-server-client";
-import { DesktopIpcClient, getDesktopIpc } from "./desktop-ipc-client";
+import { DesktopIpcClient, getDesktopIpc, LOCAL_CODEX_HOST_ID } from "./desktop-ipc-client";
 import { findAgentProcessId, focusTerminalForPid, openTerminalCommand } from "../agents/terminal";
 import { extname } from "node:path";
 import { projectName } from "../agents/platform";
@@ -41,11 +41,15 @@ export async function sendThreadMessage(
   threadId: string,
   text: string,
   attachments: string[] = [],
+  hostId = LOCAL_CODEX_HOST_ID,
 ): Promise<"desktop" | "appServer"> {
   const input = userInput(text, attachments);
-  if (clients.desktop?.getLiveThread(threadId)) {
-    await clients.desktop.sendMessage(threadId, input);
+  if (clients.desktop?.getLiveThread(threadId, hostId)) {
+    await clients.desktop.sendMessage(threadId, input, hostId);
     return "desktop";
+  }
+  if (hostId !== LOCAL_CODEX_HOST_ID) {
+    throw new Error("Connect this remote host in ChatGPT before sending a message.");
   }
   await clients.appServer.sendInput(threadId, input);
   return "appServer";
@@ -158,7 +162,7 @@ export async function interruptThread(
   turnId: string | null,
 ): Promise<void> {
   if (live && clients.desktop) {
-    await clients.desktop.interrupt(thread.id);
+    await clients.desktop.interrupt(thread.id, live.hostId);
     return;
   }
   if (!turnId) throw new Error("No active turn found");

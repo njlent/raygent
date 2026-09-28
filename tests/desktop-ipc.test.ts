@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   applyDesktopPatches,
+  desktopThreadKey,
   isDesktopThreadFollowed,
   shouldRetainDesktopFollow,
 } from "../src/codex/desktop-ipc-client";
@@ -67,6 +68,14 @@ test("rejects late desktop snapshots after a thread is unfollowed", () => {
   assert.equal(isDesktopThreadFollowed(followed, "current"), true);
   followed.delete("current");
   assert.equal(isDesktopThreadFollowed(followed, "current"), false);
+});
+
+test("keeps identical remote and local thread ids isolated", () => {
+  assert.notEqual(
+    desktopThreadKey("thread-1"),
+    desktopThreadKey("thread-1", "remote-control:host"),
+  );
+  assert.equal(desktopThreadKey("thread-1"), "local\0thread-1");
 });
 
 test("retains desktop following only while a task is active", () => {

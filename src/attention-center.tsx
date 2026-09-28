@@ -26,7 +26,7 @@ import { codexThreadSource, sourceLabel, type AgentSource } from "./agents/sourc
 import { sortNewestFirst } from "./agents/sort";
 import type { ControllerClients } from "./codex/controller";
 import { connectController, resumeCodexInTerminal } from "./codex/controller";
-import { getDesktopIpc } from "./codex/desktop-ipc-client";
+import { desktopThreadKey, getDesktopIpc, LOCAL_CODEX_HOST_ID } from "./codex/desktop-ipc-client";
 import { presentStatus, threadTitle } from "./codex/presentation";
 import type { CodexThread, Preferences, ThreadStatus } from "./codex/types";
 import { loadClaudeThreads } from "./claude/history";
@@ -139,18 +139,18 @@ export default function AttentionCenterCommand() {
   const desktopProbes = useRef(new Map<string, number>());
   const probeResolvers = useRef(new Map<string, () => void>());
 
-  function resolveProbe(threadId: string) {
-    probeResolvers.current.get(threadId)?.();
-    probeResolvers.current.delete(threadId);
+  function resolveProbe(key: string) {
+    probeResolvers.current.get(key)?.();
+    probeResolvers.current.delete(key);
   }
 
-  function releaseFollow(threadId: string) {
-    const timer = probeTimers.current.get(threadId);
+  function releaseFollow(key: string) {
+    const timer = probeTimers.current.get(key);
     if (timer) clearTimeout(timer);
-    probeTimers.current.delete(threadId);
-    followedThreads.current.get(threadId)?.();
-    followedThreads.current.delete(threadId);
-    resolveProbe(threadId);
+    probeTimers.current.delete(key);
+    followedThreads.current.get(key)?.();
+    followedThreads.current.delete(key);
+    resolveProbe(key);
   }
 
   useEffect(() => {
@@ -197,21 +197,26 @@ export default function AttentionCenterCommand() {
   useEffect(() => {
     const desktop = clients?.desktop;
     if (!desktop) return;
-    const onThreadStatus = (threadId: string, status: ThreadStatus) => {
-      setDesktopStatuses((current) => ({ ...current, [threadId]: status }));
-      resolveProbe(threadId);
+    const onThreadStatus = (
+      threadId: string,
+      status: ThreadStatus,
+      hostId = LOCAL_CODEX_HOST_ID,
+    ) => {
+      const key = desktopThreadKey(threadId, hostId);
+      setDesktopStatuses((current) => ({ ...current, [key]: status }));
+      resolveProbe(key);
       if (status.type === "active") {
-        const timer = probeTimers.current.get(threadId);
+        const timer = probeTimers.current.get(key);
         if (timer) clearTimeout(timer);
-        probeTimers.current.delete(threadId);
+        probeTimers.current.delete(key);
       } else {
-        releaseFollow(threadId);
+        releaseFollow(key);
       }
     };
     desktop.on("threadStatus", onThreadStatus);
     return () => {
       desktop.off("threadStatus", onThreadStatus);
-      for (const threadId of followedThreads.current.keys()) releaseFollow(threadId);
+      for (const key of followedThreads.current.keys()) releaseFollow(key);
     };
   }, [clients?.desktop]);
 
@@ -242,28 +247,36 @@ export default function AttentionCenterCommand() {
     const probeDesktopThreads = (threads: CodexThread[]): Promise<void> => {
       const desktop = wantsCodexApp ? clients?.desktop : undefined;
       if (!desktop) return Promise.resolve();
-      const currentIds = new Set(threads.map((thread) => thread.id));
-      for (const threadId of followedThreads.current.keys()) {
-        if (!currentIds.has(threadId)) releaseFollow(threadId);
+      const targets = threads
+        .filter((thread) => codexThreadSource(thread) === "codex-app")
+        .map((thread) => ({
+          thread,
+          hostId: LOCAL_CODEX_HOST_ID,
+          updatedAt: thread.updatedAt,
+        }));
+      const currentKeys = new Set(
+        targets.map(({ thread, hostId }) => desktopThreadKey(thread.id, hostId)),
+      );
+      for (const key of followedThreads.current.keys()) {
+        if (!currentKeys.has(key)) releaseFollow(key);
       }
 
-      const candidates = sortNewestFirst(
-        threads.filter((thread) => codexThreadSource(thread) === "codex-app"),
-      ).slice(0, DESKTOP_PROBE_LIMIT);
+      const candidates = sortNewestFirst(targets).slice(0, DESKTOP_PROBE_LIMIT);
       const probes: Promise<void>[] = [];
-      for (const thread of candidates) {
-        if (followedThreads.current.has(thread.id)) continue;
-        if (desktopProbes.current.get(thread.id) === thread.updatedAt) continue;
-        desktopProbes.current.set(thread.id, thread.updatedAt);
+      for (const { thread, hostId } of candidates) {
+        const key = desktopThreadKey(thread.id, hostId);
+        if (followedThreads.current.has(key)) continue;
+        if (desktopProbes.current.get(key) === thread.updatedAt) continue;
+        desktopProbes.current.set(key, thread.updatedAt);
         probes.push(
           new Promise<void>((resolve) => {
-            probeResolvers.current.set(thread.id, resolve);
+            probeResolvers.current.set(key, resolve);
           }),
         );
-        followedThreads.current.set(thread.id, desktop.followStatus(thread.id));
+        followedThreads.current.set(key, desktop.followStatus(thread.id, hostId));
         probeTimers.current.set(
-          thread.id,
-          setTimeout(() => releaseFollow(thread.id), DESKTOP_PROBE_TIMEOUT_MS),
+          key,
+          setTimeout(() => releaseFollow(key), DESKTOP_PROBE_TIMEOUT_MS),
         );
       }
       return Promise.all(probes).then(() => undefined);
@@ -345,7 +358,10 @@ export default function AttentionCenterCommand() {
             title: threadTitle(thread),
             cwd: thread.cwd,
             source: codexThreadSource(thread),
-            status: effectiveAttentionStatus(thread.status, desktopStatuses[thread.id]),
+            status: effectiveAttentionStatus(
+              thread.status,
+              desktopStatuses[desktopThreadKey(thread.id)],
+            ),
             updatedAt: thread.updatedAt,
             codex: thread,
           })),
