@@ -52,12 +52,18 @@ function reportIcon(report: AgentUsageReport) {
 }
 
 function reportSubtitle(report: AgentUsageReport): string {
-  const quota = report.groups
-    .flatMap((group) => group.metrics)
-    .find((metric) => metric.progress)?.progress;
-  return quota
-    ? `${Math.round(quota.remainingPercent)}% left · ${report.subtitle}`
-    : report.subtitle;
+  const metrics = report.groups.flatMap((group) => group.metrics);
+  const quota = metrics.find((metric) => metric.progress)?.progress;
+  const cost = metrics.find(
+    (metric) => metric.title.includes("API cost") && metric.value.startsWith("$"),
+  );
+  return [
+    quota ? `${Math.round(quota.remainingPercent)}% left` : undefined,
+    cost ? `${cost.value} API cost` : undefined,
+    report.subtitle,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export default function UsageCommand() {

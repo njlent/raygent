@@ -84,7 +84,7 @@ export async function collectOpenCodeUsageFromExecutable(
   const dailyMarkdown = dailyRows.length
     ? [
         "#### Daily local usage",
-        "| Date | Sessions | Tokens | Cost |",
+        "| Date | Sessions | Tokens | Recorded API cost |",
         "| --- | ---: | ---: | ---: |",
         ...dailyRows.map((row) => {
           const tokens = rowTokens(row);
@@ -115,7 +115,11 @@ export async function collectOpenCodeUsageFromExecutable(
           { title: "Reasoning tokens", value: formatInteger(value(totals.reasoning)) },
           { title: "Cache read tokens", value: formatInteger(value(totals.cache_read)) },
           { title: "Cache write tokens", value: formatInteger(value(totals.cache_write)) },
-          { title: "Recorded cost", value: formatCost(value(totals.cost)) },
+          {
+            title: "Recorded API cost",
+            value: formatCost(value(totals.cost)),
+            detail: "Provider cost recorded by OpenCode, not a raygent estimate",
+          },
           { title: "Sessions", value: formatInteger(value(totals.sessions)) },
           { title: "Messages", value: formatInteger(value(totals.messages)) },
         ],

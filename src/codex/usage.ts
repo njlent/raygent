@@ -5,8 +5,11 @@ import {
   type CodexRateLimitSnapshot,
   type CodexRateLimitsResponse,
 } from "./app-server-client";
+import { API_PRICING_CHECKED_ON } from "../agents/pricing";
 import {
   formatCompact,
+  formatCost,
+  formatCostCoverage,
   formatDateTime,
   formatDurationMinutes,
   formatInteger,
@@ -14,6 +17,7 @@ import {
   type AgentUsageReport,
   type UsageMetric,
 } from "../agents/usage";
+import { collectCodexLocalUsage, type CodexLocalUsageSummary } from "./local-usage";
 
 function quotaMetrics(snapshot: CodexRateLimitSnapshot, fallbackName: string): UsageMetric[] {
   const name = snapshot.limitName || snapshot.limitId || fallbackName;
@@ -85,6 +89,70 @@ function activityMarkdown(response: CodexAccountUsageResponse): string | undefin
       (bucket) => `| ${bucket.startDate} | ${formatInteger(bucket.tokens)} |`,
     ),
   ].join("\n");
+}
+
+function localUsageGroups(summary: CodexLocalUsageSummary): AgentUsageReport["groups"] {
+  const totalTokens = summary.inputTokens + summary.outputTokens;
+  const days = Object.entries(summary.daily).sort(([left], [right]) => left.localeCompare(right));
+  const dailyMarkdown = days.length
+    ? [
+        "#### Daily local usage",
+        "| Date | Tokens | API cost estimate |",
+        "| --- | ---: | ---: |",
+        ...days.map(
+          ([date, usage]) =>
+            `| ${date} | ${formatInteger(usage.inputTokens + usage.outputTokens)} | ${usage.pricedTokens ? formatCost(usage.estimatedCost) : "Unavailable"} |`,
+        ),
+      ].join("\n")
+    : undefined;
+  const modelMetrics = Object.entries(summary.models)
+    .sort(([, left], [, right]) => right.estimatedCost - left.estimatedCost)
+    .map(([model, usage]) => {
+      const tokens = usage.inputTokens + usage.outputTokens;
+      return {
+        title: model,
+        value: `${formatInteger(tokens)} tokens · ${usage.pricedTokens ? `${formatCost(usage.estimatedCost)} est.` : "Cost unavailable"}`,
+        detail: `${formatInteger(usage.inputTokens)} input · ${formatInteger(usage.cachedInputTokens)} cached input · ${formatInteger(usage.cacheWriteInputTokens)} cache write · ${formatInteger(usage.outputTokens)} output · ${formatCostCoverage(usage.pricedTokens, tokens)}`,
+      };
+    });
+  return [
+    {
+      id: "codex-local-usage",
+      title: "Local usage",
+      subtitle: "Deduplicated token usage from local Codex App and CLI histories",
+      availability: summary.sessions ? "available" : "limited",
+      metrics: [
+        {
+          title: "Total tokens",
+          value: formatInteger(totalTokens),
+          detail: formatCompact(totalTokens),
+        },
+        { title: "Input tokens", value: formatInteger(summary.inputTokens) },
+        { title: "Cached input tokens", value: formatInteger(summary.cachedInputTokens) },
+        { title: "Cache write tokens", value: formatInteger(summary.cacheWriteInputTokens) },
+        { title: "Output tokens", value: formatInteger(summary.outputTokens) },
+        {
+          title: "Estimated API cost",
+          value: summary.pricedTokens ? formatCost(summary.estimatedCost) : "Unavailable",
+          detail: `${formatCostCoverage(summary.pricedTokens, totalTokens)} · Standard OpenAI API prices checked ${API_PRICING_CHECKED_ON}; not billed spend`,
+        },
+        { title: "Sessions", value: formatInteger(summary.sessions) },
+        { title: "API requests", value: formatInteger(summary.requests) },
+      ],
+      series: days.map(([label, usage]) => ({
+        label,
+        value: usage.inputTokens + usage.outputTokens,
+      })),
+      markdown: dailyMarkdown,
+    },
+    {
+      id: "codex-models",
+      title: "Model usage",
+      subtitle: `${modelMetrics.length} locally observed model${modelMetrics.length === 1 ? "" : "s"}`,
+      availability: modelMetrics.length ? "available" : "limited",
+      metrics: modelMetrics,
+    },
+  ];
 }
 
 export async function codexUsageReportFromClient(
@@ -196,10 +264,56 @@ export async function codexUsageReportFromClient(
 export async function collectCodexUsage(
   preferences: Pick<Preferences, "codexExecutable">,
 ): Promise<AgentUsageReport> {
-  const client = await AppServerClient.connect(preferences);
-  try {
-    return await codexUsageReportFromClient(client);
-  } finally {
-    client.dispose();
+  const accountReport = async () => {
+    const client = await AppServerClient.connect(preferences);
+    try {
+      return await codexUsageReportFromClient(client);
+    } finally {
+      client.dispose();
+    }
+  };
+  const [accountResult, localResult] = await Promise.allSettled([
+    accountReport(),
+    collectCodexLocalUsage(),
+  ]);
+  if (accountResult.status === "rejected" && localResult.status === "rejected") {
+    throw accountResult.reason;
   }
+  const report: AgentUsageReport =
+    accountResult.status === "fulfilled"
+      ? accountResult.value
+      : {
+          id: "codex",
+          title: "Codex",
+          subtitle: "Local Codex App and CLI usage",
+          updatedAt: Date.now(),
+          groups: [
+            {
+              id: "codex-quota",
+              title: "Account quota",
+              subtitle:
+                accountResult.reason instanceof Error
+                  ? accountResult.reason.message
+                  : String(accountResult.reason),
+              availability: "unavailable",
+              metrics: [],
+            },
+          ],
+        };
+  if (localResult.status === "fulfilled") {
+    report.groups.push(...localUsageGroups(localResult.value));
+    report.updatedAt = Math.max(report.updatedAt, localResult.value.updatedAt);
+  } else {
+    report.groups.push({
+      id: "codex-local-usage",
+      title: "Local usage",
+      subtitle:
+        localResult.reason instanceof Error
+          ? localResult.reason.message
+          : String(localResult.reason),
+      availability: "unavailable",
+      metrics: [],
+    });
+  }
+  return report;
 }

@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { usageDashboardMarkdown } from "../src/agents/usage-dashboard";
+import { estimateAnthropicCost, estimateOpenAICost } from "../src/agents/pricing";
 import {
   usageVisualDimensions,
   usageVisualDisplayDimensions,
   usageVisualMarkdown,
   versionedUsageVisualPath,
 } from "../src/agents/usage-visual-types";
-import { formatDurationMinutes, usageReportMarkdown } from "../src/agents/usage";
+import { formatCost, formatDurationMinutes, usageReportMarkdown } from "../src/agents/usage";
 import { parseClaudeRateLimitEvent } from "../src/claude/quota-types";
 import {
   claudeOAuthUsageToRateLimits,
@@ -19,11 +23,143 @@ import {
 import { summarizeClaudeUsageRecords } from "../src/claude/usage";
 import { AppServerClient } from "../src/codex/app-server-client";
 import { codexUsageReportFromClient } from "../src/codex/usage";
+import {
+  collectCodexLocalUsage,
+  summarizeCodexUsageLines,
+  summarizeCodexUsageRecords,
+} from "../src/codex/local-usage";
 
 test("formats common quota windows", () => {
   assert.equal(formatDurationMinutes(300), "5 hours");
   assert.equal(formatDurationMinutes(10_080), "1 week");
   assert.equal(formatDurationMinutes(20_160), "2 weeks");
+});
+
+test("formats USD costs to cents", () => {
+  assert.equal(
+    formatCost(1.2399),
+    new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(1.2399),
+  );
+});
+
+test("estimates standard API cost with cache and long-context pricing", () => {
+  const short = estimateOpenAICost("gpt-5.6-sol", {
+    inputTokens: 1_000,
+    cachedInputTokens: 600,
+    cacheWriteInputTokens: 100,
+    outputTokens: 200,
+  });
+  const long = estimateOpenAICost("gpt-5.6-sol", {
+    inputTokens: 300_000,
+    outputTokens: 0,
+  });
+  const claude = estimateAnthropicCost("claude-sonnet-4-6", {
+    inputTokens: 1_000,
+    cachedInputTokens: 2_000,
+    cacheWriteInputTokens: 3_000,
+    outputTokens: 400,
+  });
+
+  assert.ok(short);
+  assert.ok(long);
+  assert.ok(claude);
+  assert.ok(Math.abs(short.usd - 0.00594) < 1e-12);
+  assert.ok(Math.abs(long.usd - 2.4) < 1e-12);
+  assert.ok(Math.abs(claude.usd - 0.02085) < 1e-12);
+  assert.equal(estimateOpenAICost("unknown", { inputTokens: 1, outputTokens: 1 }), undefined);
+});
+
+test("deduplicates Codex token snapshots and prices each observed model", () => {
+  const priced = {
+    timestamp: "2026-08-25T10:00:01.000Z",
+    type: "event_msg",
+    payload: {
+      type: "token_count",
+      info: {
+        last_token_usage: {
+          input_tokens: 1_000,
+          cached_input_tokens: 500,
+          output_tokens: 100,
+        },
+      },
+    },
+  };
+  const summary = summarizeCodexUsageRecords([
+    { type: "turn_context", payload: { model: "gpt-5.6-terra" } },
+    priced,
+    priced,
+    { type: "turn_context", payload: { model: "private-model" } },
+    {
+      timestamp: "2026-08-25T10:00:02.000Z",
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: { last_token_usage: { input_tokens: 200, output_tokens: 50 } },
+      },
+    },
+  ]);
+
+  assert.equal(summary.sessions, 1);
+  assert.equal(summary.requests, 2);
+  assert.equal(summary.inputTokens, 1_200);
+  assert.equal(summary.outputTokens, 150);
+  assert.equal(summary.pricedTokens, 1_100);
+  assert.equal(summary.unpricedTokens, 250);
+  assert.ok(Math.abs(summary.estimatedCost - 0.0023) < 1e-12);
+
+  const lineSummary = summarizeCodexUsageLines(
+    [
+      { type: "turn_context", payload: { model: "gpt-5.6-terra" } },
+      priced,
+      priced,
+      { type: "turn_context", payload: { model: "private-model" } },
+      {
+        timestamp: "2026-08-25T10:00:02.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: { last_token_usage: { input_tokens: 200, output_tokens: 50 } },
+        },
+      },
+    ].map((record) => JSON.stringify(record)),
+  );
+  assert.deepEqual(lineSummary, summary);
+});
+
+test("bounds oversized Codex history rows while retaining later usage", async () => {
+  const codexHome = await mkdtemp(join(tmpdir(), "raygent-usage-"));
+  try {
+    const sessions = join(codexHome, "sessions");
+    await mkdir(sessions);
+    await writeFile(
+      join(sessions, "session.jsonl"),
+      [
+        JSON.stringify({ type: "turn_context", payload: { model: "gpt-5.6-terra" } }),
+        JSON.stringify({ type: "response_item", payload: { output: "x".repeat(2 * 1024 * 1024) } }),
+        JSON.stringify({
+          timestamp: "2026-08-25T10:00:03.000Z",
+          type: "event_msg",
+          payload: {
+            type: "token_count",
+            info: { last_token_usage: { input_tokens: 100, output_tokens: 10 } },
+          },
+        }),
+      ].join("\n"),
+    );
+
+    const summary = await collectCodexLocalUsage(codexHome);
+    assert.equal(summary.sessions, 1);
+    assert.equal(summary.requests, 1);
+    assert.equal(summary.inputTokens, 100);
+    assert.equal(summary.outputTokens, 10);
+  } finally {
+    await rm(codexHome, { recursive: true, force: true });
+  }
 });
 
 test("reads Claude OAuth credentials from the current macOS keychain service", async () => {
@@ -185,7 +321,7 @@ test("deduplicates repeated Claude stream records while preserving token categor
     message: {
       id: "message-1",
       role: "assistant",
-      model: "claude-test",
+      model: "claude-sonnet-4-6",
       usage: {
         input_tokens: 10,
         output_tokens: 20,
@@ -208,6 +344,9 @@ test("deduplicates repeated Claude stream records while preserving token categor
   assert.equal(summary.cacheReadTokens, 30);
   assert.equal(summary.cacheCreationTokens, 40);
   assert.equal(summary.webSearches, 2);
+  assert.equal(summary.pricedTokens, 100);
+  assert.equal(summary.unpricedTokens, 0);
+  assert.ok(Math.abs(summary.estimatedCost - 0.000489) < 1e-12);
   assert.deepEqual(summary.dailyTokens, { "2026-07-21": 100 });
 });
 

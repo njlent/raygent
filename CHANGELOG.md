@@ -2,11 +2,14 @@
 
 ## [Unreleased]
 
+- Kept usage collection below Raycast's command heap limit when Codex histories contain very large JSONL rows.
+- Added model-aware USD estimates for local Codex and Claude token usage using public API prices, alongside OpenCode's recorded provider cost.
 - Added a dedicated `raygent remote` command for Codex/ChatGPT remote-host threads, with read-only offline catalog browsing and live messages, control, approvals, and questions through ChatGPT's authenticated host bridge.
 - Made Enter on Claude Code tasks needing approval or input focus their existing terminal so the request can be reviewed and answered there.
 - Kept lightweight cached task entries visible while the menu-bar Attention Center refreshes, preventing Claude Code threads from disappearing on each background command restart.
 - Preserved Needs Approval and Needs Input while opening Attention Center tasks, and focused existing live sessions in Ghostty instead of opening duplicate Terminal windows.
 - Fixed live Claude Code terminal-session detection on macOS outside UTC, restoring Working and Needs Input states in Raycast and the menu-bar Attention Center.
+- Fixed usage dashboard bars and activity charts to fit Raycast's default macOS and Windows detail panes, with cache-busted refreshes.
 - Added an Attention Center setting to open clicked threads in raygent by default or directly in Codex App or their corresponding terminal session, with OpenCode routed to its CLI.
 - Added a `raygent usage` shortcut to the Attention Center menu, directly below `Open raygent`.
 - Fixed stale usage bars and activity charts after refresh by giving each changed visual a content-versioned local filename.

@@ -42,7 +42,8 @@ const compactFormatter = new Intl.NumberFormat(undefined, {
 const currencyFormatter = new Intl.NumberFormat(undefined, {
   style: "currency",
   currency: "USD",
-  maximumFractionDigits: 4,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
 });
 
 export function formatInteger(value: number): string {
@@ -55,6 +56,12 @@ export function formatCompact(value: number): string {
 
 export function formatCost(value: number): string {
   return currencyFormatter.format(value);
+}
+
+export function formatCostCoverage(pricedTokens: number, totalTokens: number): string {
+  if (!totalTokens) return "No token usage";
+  const percent = Math.round((pricedTokens / totalTokens) * 100);
+  return `${percent}% of tokens matched a public API price`;
 }
 
 export function formatPercent(value: number): string {

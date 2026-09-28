@@ -5,12 +5,15 @@ import { createInterface } from "node:readline";
 
 import {
   formatCompact,
+  formatCost,
+  formatCostCoverage,
   formatDateTime,
   formatInteger,
   formatPercent,
   type AgentUsageReport,
   type UsageMetric,
 } from "../agents/usage";
+import { API_PRICING_CHECKED_ON, estimateAnthropicCost } from "../agents/pricing";
 import { claudeProjectsDir } from "./history";
 import {
   claudeOAuthUsageToRateLimits,
@@ -49,6 +52,9 @@ export type ClaudeUsageSummary = {
   cacheReadTokens: number;
   cacheCreationTokens: number;
   webSearches: number;
+  estimatedCost: number;
+  pricedTokens: number;
+  unpricedTokens: number;
   updatedAt: number;
   models: Record<
     string,
@@ -58,9 +64,14 @@ export type ClaudeUsageSummary = {
       outputTokens: number;
       cacheReadTokens: number;
       cacheCreationTokens: number;
+      estimatedCost: number;
+      pricedTokens: number;
+      unpricedTokens: number;
     }
   >;
   dailyTokens: Record<string, number>;
+  dailyCosts: Record<string, number>;
+  dailyPricedTokens: Record<string, number>;
 };
 
 function token(value: unknown): number {
@@ -76,9 +87,14 @@ function emptySummary(): ClaudeUsageSummary {
     cacheReadTokens: 0,
     cacheCreationTokens: 0,
     webSearches: 0,
+    estimatedCost: 0,
+    pricedTokens: 0,
+    unpricedTokens: 0,
     updatedAt: 0,
     models: {},
     dailyTokens: {},
+    dailyCosts: {},
+    dailyPricedTokens: {},
   };
 }
 
@@ -111,24 +127,42 @@ function createAccumulator() {
       );
 
       const model = record.message.model || "Unknown model";
+      const estimate = estimateAnthropicCost(model, {
+        inputTokens,
+        outputTokens,
+        cachedInputTokens: cacheReadTokens,
+        cacheWriteInputTokens: cacheCreationTokens,
+      });
+      summary.estimatedCost += estimate?.usd ?? 0;
+      summary.pricedTokens += estimate ? total : 0;
+      summary.unpricedTokens += estimate ? 0 : total;
       const modelUsage = (summary.models[model] ??= {
         responses: 0,
         inputTokens: 0,
         outputTokens: 0,
         cacheReadTokens: 0,
         cacheCreationTokens: 0,
+        estimatedCost: 0,
+        pricedTokens: 0,
+        unpricedTokens: 0,
       });
       modelUsage.responses += 1;
       modelUsage.inputTokens += inputTokens;
       modelUsage.outputTokens += outputTokens;
       modelUsage.cacheReadTokens += cacheReadTokens;
       modelUsage.cacheCreationTokens += cacheCreationTokens;
+      modelUsage.estimatedCost += estimate?.usd ?? 0;
+      modelUsage.pricedTokens += estimate ? total : 0;
+      modelUsage.unpricedTokens += estimate ? 0 : total;
 
       const timestamp = record.timestamp ? Date.parse(record.timestamp) : Number.NaN;
       if (Number.isFinite(timestamp)) {
         summary.updatedAt = Math.max(summary.updatedAt, timestamp);
         const date = new Date(timestamp).toISOString().slice(0, 10);
         summary.dailyTokens[date] = (summary.dailyTokens[date] ?? 0) + total;
+        summary.dailyCosts[date] = (summary.dailyCosts[date] ?? 0) + (estimate?.usd ?? 0);
+        summary.dailyPricedTokens[date] =
+          (summary.dailyPricedTokens[date] ?? 0) + (estimate ? total : 0);
       }
     },
     finish() {
@@ -311,9 +345,12 @@ function dailyMarkdown(summary: ClaudeUsageSummary): string | undefined {
   if (!days.length) return undefined;
   return [
     "#### Daily local token activity",
-    "| Date | Tokens |",
-    "| --- | ---: |",
-    ...days.map(([date, tokens]) => `| ${date} | ${formatInteger(tokens)} |`),
+    "| Date | Tokens | API cost estimate |",
+    "| --- | ---: | ---: |",
+    ...days.map(
+      ([date, tokens]) =>
+        `| ${date} | ${formatInteger(tokens)} | ${summary.dailyPricedTokens[date] ? formatCost(summary.dailyCosts[date] ?? 0) : "Unavailable"} |`,
+    ),
   ].join("\n");
 }
 
@@ -357,8 +394,8 @@ export async function collectClaudeUsage(): Promise<AgentUsageReport> {
         usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheCreationTokens;
       return {
         title: model,
-        value: `${formatInteger(modelTotal)} tokens`,
-        detail: `${formatInteger(usage.inputTokens)} input · ${formatInteger(usage.outputTokens)} output · ${formatInteger(usage.cacheReadTokens)} cache read · ${formatInteger(usage.cacheCreationTokens)} cache write`,
+        value: `${formatInteger(modelTotal)} tokens · ${usage.pricedTokens ? `${formatCost(usage.estimatedCost)} est.` : "Cost unavailable"}`,
+        detail: `${formatInteger(usage.inputTokens)} input · ${formatInteger(usage.outputTokens)} output · ${formatInteger(usage.cacheReadTokens)} cache read · ${formatInteger(usage.cacheCreationTokens)} cache write · ${formatCostCoverage(usage.pricedTokens, modelTotal)}`,
       };
     });
 
@@ -380,6 +417,11 @@ export async function collectClaudeUsage(): Promise<AgentUsageReport> {
           { title: "Output tokens", value: formatInteger(summary.outputTokens) },
           { title: "Cache read tokens", value: formatInteger(summary.cacheReadTokens) },
           { title: "Cache creation tokens", value: formatInteger(summary.cacheCreationTokens) },
+          {
+            title: "Estimated API cost",
+            value: summary.pricedTokens ? formatCost(summary.estimatedCost) : "Unavailable",
+            detail: `${formatCostCoverage(summary.pricedTokens, total)} · Public Anthropic API prices checked ${API_PRICING_CHECKED_ON}, using 5-minute cache writes; not billed spend`,
+          },
           { title: "Sessions", value: formatInteger(summary.sessions) },
           { title: "API responses", value: formatInteger(summary.responses) },
           { title: "Web searches", value: formatInteger(summary.webSearches) },
