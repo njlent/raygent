@@ -9,7 +9,6 @@
 - Kept lightweight cached task entries visible while the menu-bar Attention Center refreshes, preventing Claude Code threads from disappearing on each background command restart.
 - Preserved Needs Approval and Needs Input while opening Attention Center tasks, and focused existing live sessions in Ghostty instead of opening duplicate Terminal windows.
 - Fixed live Claude Code terminal-session detection on macOS outside UTC, restoring Working and Needs Input states in Raycast and the menu-bar Attention Center.
-- Fixed usage dashboard bars and activity charts to fit Raycast's default macOS and Windows detail panes, with cache-busted refreshes.
 - Added an Attention Center setting to open clicked threads in raygent by default or directly in Codex App or their corresponding terminal session, with OpenCode routed to its CLI.
 - Added a `raygent usage` shortcut to the Attention Center menu, directly below `Open raygent`.
 - Fixed stale usage bars and activity charts after refresh by giving each changed visual a content-versioned local filename.
