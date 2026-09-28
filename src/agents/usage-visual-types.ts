@@ -13,16 +13,14 @@ export const usageVisualDimensions = {
   seriesHeight: 180,
 } as const;
 
-export function usageVisualDisplayDimensions(platform: NodeJS.Platform = process.platform): {
+export function usageVisualDisplayDimensions(): {
   width: number;
   progressHeight: number;
   seriesHeight: number;
 } {
-  // Raycast only supports pixel dimensions for Markdown images. Its Windows detail pane is
-  // narrower than macOS, so use the compact dimensions that fit without being clipped.
-  return platform === "darwin"
-    ? usageVisualDimensions
-    : { width: 420, progressHeight: 7, seriesHeight: 64 };
+  // Raycast renders Markdown images at the requested pixel size instead of shrinking them
+  // to the detail pane. This width fits the default macOS and Windows pane sizes.
+  return { width: 420, progressHeight: 7, seriesHeight: 64 };
 }
 
 export function usageVisualMarkdown(

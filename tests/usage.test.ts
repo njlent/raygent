@@ -54,12 +54,12 @@ test("reads Claude OAuth credentials from the current macOS keychain service", a
   assert.equal(credentials.accessToken, "fixture");
 });
 
-test("renders usage visuals at a platform-appropriate dashboard width", () => {
-  const windowsDimensions = usageVisualDisplayDimensions("win32");
+test("renders usage visuals within the default dashboard pane", () => {
+  const displayDimensions = usageVisualDisplayDimensions();
   const markdown = usageVisualMarkdown(
     "/tmp/usage bar.svg",
-    windowsDimensions.width,
-    windowsDimensions.progressHeight,
+    displayDimensions.width,
+    displayDimensions.progressHeight,
     "75% remaining",
     "abc123",
   );
@@ -69,12 +69,11 @@ test("renders usage visuals at a platform-appropriate dashboard width", () => {
     progressHeight: 20,
     seriesHeight: 180,
   });
-  assert.deepEqual(windowsDimensions, {
+  assert.deepEqual(displayDimensions, {
     width: 420,
     progressHeight: 7,
     seriesHeight: 64,
   });
-  assert.deepEqual(usageVisualDisplayDimensions("darwin"), usageVisualDimensions);
   const expectedDestination = pathToFileURL("/tmp/usage bar.svg");
   expectedDestination.searchParams.set("raycast-width", "420");
   expectedDestination.searchParams.set("raycast-height", "7");
