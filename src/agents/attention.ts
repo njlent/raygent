@@ -28,6 +28,10 @@ export function isActiveEntry(entry: AttentionActivityEntry): boolean {
   return entry.status.type === "active";
 }
 
+export function shouldOpenClaudeInTerminal(source: AgentSource, status: ThreadStatus): boolean {
+  return source === "claude-code" && status.type === "active" && status.activeFlags.length > 0;
+}
+
 export function effectiveAttentionStatus(
   persisted: ThreadStatus,
   desktop?: ThreadStatus,
@@ -74,6 +78,14 @@ export function selectAttentionEntries<T extends AttentionActivityEntry>(
         .slice(0, recentCount)
     : [];
   return { active, recent: previous };
+}
+
+export function visibleAttentionEntries<T>(
+  entries: T[],
+  cachedEntries: T[],
+  isLoading: boolean,
+): T[] {
+  return isLoading && entries.length === 0 ? cachedEntries : entries;
 }
 
 export function groupAttentionEntriesByProject<T extends { cwd: string }>(

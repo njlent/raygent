@@ -34,6 +34,7 @@ import {
   type RepositoryContext,
 } from "../agents/repository";
 import { isAgentSourceEnabled } from "../agents/preferences";
+import { shouldOpenClaudeInTerminal } from "../agents/attention";
 
 function ClaudeActivityInspector(props: { thread: ClaudeThread }) {
   const markdown = useMemo(() => renderClaudeActivity(props.thread), [props.thread]);
@@ -131,6 +132,7 @@ export function ClaudeThreadDetail(props: {
   const status = presentStatus(thread.status);
   const working = thread.status.type === "active";
   const locked = working || thread.openElsewhere;
+  const reviewInTerminal = shouldOpenClaudeInTerminal("claude-code", thread.status);
   const latestAssistant = thread.messages.find((message) => message.role === "assistant");
 
   function exportOptions() {
@@ -219,7 +221,13 @@ export function ClaudeThreadDetail(props: {
     return (
       <ActionPanel>
         <ActionPanel.Section title="Chat">
-          {!locked && draft.trim() ? (
+          {reviewInTerminal ? (
+            <Action
+              title="Review Request in Terminal"
+              icon={Icon.Terminal}
+              onAction={openTerminal}
+            />
+          ) : !locked && draft.trim() ? (
             <Action title="Send Message" icon={Icon.ArrowRight} onAction={sendDraft} />
           ) : !locked ? (
             <Action.Push

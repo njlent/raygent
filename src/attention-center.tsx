@@ -1,4 +1,5 @@
 import {
+  Cache,
   Color,
   Icon,
   LaunchType,
@@ -16,8 +17,10 @@ import {
   effectiveAttentionStatus,
   groupAttentionEntriesByProject,
   selectAttentionEntries,
+  shouldOpenClaudeInTerminal,
   attentionThreadTarget,
   updateRecentActivity,
+  visibleAttentionEntries,
   type RecentActivity,
 } from "./agents/attention";
 import { projectName } from "./agents/platform";
@@ -38,8 +41,10 @@ import type { OpenCodeThread } from "./opencode/types";
 
 const STATUS_STORAGE_KEY = "attention-center-statuses-v1";
 const RECENT_STORAGE_KEY = "attention-center-recent-v1";
+const ENTRY_CACHE_KEY = "attention-center-entry-snapshots-v1";
 const DESKTOP_PROBE_LIMIT = 3;
 const DESKTOP_PROBE_TIMEOUT_MS = 2_000;
+const attentionCache = new Cache();
 
 type AttentionEntry = {
   key: string;
@@ -53,6 +58,30 @@ type AttentionEntry = {
   claude?: ClaudeThread;
   openCode?: OpenCodeThread;
 };
+
+function readCachedEntries(): AttentionEntry[] {
+  try {
+    const value = attentionCache.get(ENTRY_CACHE_KEY);
+    const entries = value ? (JSON.parse(value) as AttentionEntry[]) : [];
+    return Array.isArray(entries) ? entries.filter((entry) => entry.source !== "codex-remote") : [];
+  } catch {
+    return [];
+  }
+}
+
+function cacheEntries(entries: AttentionEntry[]): AttentionEntry[] {
+  const snapshots = entries.map((entry) => ({
+    key: entry.key,
+    id: entry.id,
+    title: entry.title,
+    cwd: entry.cwd,
+    source: entry.source,
+    status: entry.status,
+    updatedAt: entry.updatedAt,
+  }));
+  attentionCache.set(ENTRY_CACHE_KEY, JSON.stringify(snapshots));
+  return snapshots;
+}
 
 function statusKey(status: ThreadStatus): string {
   if (status.type !== "active") return status.type;
@@ -128,6 +157,7 @@ export default function AttentionCenterCommand() {
   const [codexThreads, setCodexThreads] = useState<CodexThread[]>([]);
   const [claudeThreads, setClaudeThreads] = useState<ClaudeThread[]>([]);
   const [openCodeThreads, setOpenCodeThreads] = useState<OpenCodeThread[]>([]);
+  const [cachedEntries, setCachedEntries] = useState<AttentionEntry[]>(readCachedEntries);
   const [desktopStatuses, setDesktopStatuses] = useState<Record<string, ThreadStatus>>({});
   const [recentActivity, setRecentActivity] = useState<RecentActivity>({});
   const [recentLoaded, setRecentLoaded] = useState(false);
@@ -390,6 +420,11 @@ export default function AttentionCenterCommand() {
   );
 
   useEffect(() => {
+    if (isLoading) return;
+    setCachedEntries(cacheEntries(entries));
+  }, [entries, isLoading]);
+
+  useEffect(() => {
     if (isLoading || !recentLoaded) return;
     const next = updateRecentActivity(entries, recentActivity);
     if (JSON.stringify(next) === JSON.stringify(recentActivity)) return;
@@ -403,7 +438,8 @@ export default function AttentionCenterCommand() {
   }, [entries, isLoading, preferences.attentionNotifications]);
 
   if (!enabled) return null;
-  const selected = selectAttentionEntries(entries, recentActivity, recentCount);
+  const visibleEntries = visibleAttentionEntries(entries, cachedEntries, isLoading);
+  const selected = selectAttentionEntries(visibleEntries, recentActivity, recentCount);
   const projectGroups = groupAttentionEntriesByProject([...selected.active, ...selected.recent]);
   const attentionCount = selected.active.filter((entry) => needsAttention(entry.status)).length;
   const visibleError = [connectionError, error].filter(Boolean).join(" · ");
@@ -415,12 +451,23 @@ export default function AttentionCenterCommand() {
 
   async function openEntry(entry: AttentionEntry) {
     try {
+      if (shouldOpenClaudeInTerminal(entry.source, entry.status)) {
+        const thread =
+          entry.claude ??
+          (await loadClaudeThreads(Number(preferences.threadLimit || 50))).find(
+            (candidate) => candidate.id === entry.id,
+          );
+        if (!thread) throw new Error("Claude Code terminal details are unavailable");
+        await resumeClaudeInTerminal(thread, preferences);
+        return;
+      }
       const target = attentionThreadTarget(entry.source, preferences.attentionThreadAction);
-      if (target === "raygent") {
+      const hasTerminalDetails = Boolean(entry.codex || entry.claude || entry.openCode);
+      if (target === "raygent" || (target === "terminal" && !hasTerminalDetails)) {
         await launchCommand({
           name: "threads",
           type: LaunchType.UserInitiated,
-          context: { threadKey: entry.key },
+          context: { threadKey: entry.key, threadStatus: entry.status },
         });
         return;
       }
@@ -473,6 +520,10 @@ export default function AttentionCenterCommand() {
             {projectEntries.map(renderEntry)}
           </MenuBarExtra.Section>
         ))
+      ) : isLoading ? (
+        <MenuBarExtra.Section>
+          <MenuBarExtra.Item title="Refreshing agent tasks" icon={Icon.ArrowClockwise} />
+        </MenuBarExtra.Section>
       ) : (
         <MenuBarExtra.Section>
           <MenuBarExtra.Item title="No active agent tasks" icon={Icon.CheckCircle} />

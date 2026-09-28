@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CodexThread, LiveThread, Preferences, ThreadStatus } from "./codex/types";
 import {
   desktopThreadKey,
+  effectiveDesktopDetailStatus,
   effectiveDesktopListStatus,
   LOCAL_CODEX_HOST_ID,
   shouldRetainDesktopFollow,
@@ -41,6 +42,7 @@ import { NewTaskForm } from "./new-task-form";
 import { projectName } from "./agents/platform";
 import { APPROVE_ONCE_SHORTCUT, APPROVE_SESSION_SHORTCUT } from "./agents/shortcuts";
 import { hasEnabledAgents, isAgentSourceEnabled } from "./agents/preferences";
+import { shouldOpenClaudeInTerminal } from "./agents/attention";
 import {
   codexRemoteEntryKey,
   loadCodexRemoteThreads,
@@ -67,7 +69,7 @@ type Entry = {
   openCode?: OpenCodeThread;
 };
 
-type ThreadsLaunchContext = { threadKey?: string };
+type ThreadsLaunchContext = { threadKey?: string; threadStatus?: ThreadStatus };
 
 const CODEX_APP_SOURCES = ["vscode", "appServer", "unknown"];
 const CODEX_CLI_SOURCES = ["cli", "exec"];
@@ -99,7 +101,7 @@ function AgentThreadDetail(props: { entry: Entry; preferences: Preferences }) {
     <ClaudeThreadDetail initialThread={props.entry.claude} preferences={props.preferences} />
   ) : (
     <ThreadDetail
-      initialThread={props.entry.codex!}
+      initialThread={{ ...props.entry.codex!, status: props.entry.status }}
       initialLive={props.entry.live}
       preferences={props.preferences}
       surface={props.entry.source === "codex-cli" ? "codex-cli" : "codex-app"}
@@ -112,6 +114,7 @@ function AgentThreadDetail(props: { entry: Entry; preferences: Preferences }) {
 export function AgentThreadsCommand(props: {
   scope: ThreadScope;
   initialThreadKey?: string;
+  initialThreadStatus?: ThreadStatus;
 }) {
   const preferences = useMemo(() => getPreferenceValues<Preferences>(), []);
   const { push } = useNavigation();
@@ -350,6 +353,8 @@ export function AgentThreadsCommand(props: {
         const desktopKey = desktopThreadKey(thread.id);
         const live = liveThreads[desktopKey];
         const liveStatus = live?.state.threadRuntimeStatus;
+        const launchedStatus =
+          props.initialThreadKey === `codex:${thread.id}` ? props.initialThreadStatus : undefined;
         return {
           key: `codex:${thread.id}`,
           source: codexThreadSource(thread),
@@ -358,10 +363,14 @@ export function AgentThreadsCommand(props: {
           preview: thread.preview,
           cwd: thread.cwd,
           updatedAt: thread.updatedAt,
-          status: effectiveDesktopListStatus(
-            thread.status,
+          status: effectiveDesktopDetailStatus(
+            effectiveDesktopListStatus(
+              thread.status,
+              liveStatus,
+              lastKnownDesktopStatuses[desktopKey],
+            ),
             liveStatus,
-            lastKnownDesktopStatuses[desktopKey],
+            launchedStatus,
           ),
           archived: thread.archived,
           codex: thread,
@@ -425,6 +434,8 @@ export function AgentThreadsCommand(props: {
     liveThreads,
     openCodeThreads,
     remoteCodexThreads,
+    props.initialThreadKey,
+    props.initialThreadStatus,
     preferences.threadLimit,
   ]);
   const projects = useMemo(
@@ -527,6 +538,7 @@ export function AgentThreadsCommand(props: {
         ? [{ icon: sourceIcon(entry.source), tooltip: sourceLabel(entry.source) }]
         : [];
     const approval = entry.live?.state.requests?.find(isApprovalRequest);
+    const reviewClaudeInTerminal = shouldOpenClaudeInTerminal(entry.source, entry.status);
     const answerApproval = (decision: "accept" | "acceptForSession" | "decline") => {
       if (!approval || !clients?.desktop) return;
       const kind = approval.method.includes("commandExecution") ? "command" : "file";
@@ -560,11 +572,19 @@ export function AgentThreadsCommand(props: {
         ]}
         actions={
           <ActionPanel>
-            <Action.Push
-              title="Open Thread"
-              icon={Icon.Sidebar}
-              target={<AgentThreadDetail entry={entry} preferences={preferences} />}
-            />
+            {reviewClaudeInTerminal ? (
+              <Action
+                title="Review Request in Terminal"
+                icon={Icon.Terminal}
+                onAction={() => openEntry(entry)}
+              />
+            ) : (
+              <Action.Push
+                title="Open Thread"
+                icon={Icon.Sidebar}
+                target={<AgentThreadDetail entry={entry} preferences={preferences} />}
+              />
+            )}
             {approval ? (
               <>
                 <Action
@@ -793,5 +813,11 @@ export function AgentThreadsCommand(props: {
 export default function ThreadsCommand(
   props: LaunchProps<{ launchContext?: ThreadsLaunchContext }>,
 ) {
-  return <AgentThreadsCommand scope="all" initialThreadKey={props.launchContext?.threadKey} />;
+  return (
+    <AgentThreadsCommand
+      scope="all"
+      initialThreadKey={props.launchContext?.threadKey}
+      initialThreadStatus={props.launchContext?.threadStatus}
+    />
+  );
 }

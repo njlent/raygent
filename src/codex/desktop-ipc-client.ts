@@ -125,6 +125,16 @@ export function effectiveDesktopListStatus(
   return lastKnownDesktopStatus ?? threadStatus;
 }
 
+export function effectiveDesktopDetailStatus(
+  threadStatus: ThreadStatus,
+  liveStatus?: ThreadStatus,
+  launchedStatus?: ThreadStatus,
+): ThreadStatus {
+  if (liveStatus) return liveStatus;
+  if (launchedStatus?.type === "active") return launchedStatus;
+  return threadStatus;
+}
+
 export class DesktopIpcClient extends EventEmitter {
   private socket: net.Socket | null = null;
   private buffer = Buffer.alloc(0);

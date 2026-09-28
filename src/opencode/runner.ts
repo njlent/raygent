@@ -391,7 +391,8 @@ export async function resumeOpenCodeInTerminal(
   preferences: Pick<Preferences, "opencodeExecutable">,
 ): Promise<void> {
   const livePid = await findAgentProcessId(["opencode", thread.id]);
-  if (livePid && (await focusTerminalForPid(livePid))) return;
+  if (livePid && (await focusTerminalForPid(livePid, { cwd: thread.cwd, title: thread.title })))
+    return;
   const executable = await findOpenCodeExecutable(preferences.opencodeExecutable);
   await openTerminalCommand(executable, ["--session", thread.id], thread.cwd);
 }

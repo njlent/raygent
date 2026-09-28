@@ -6,7 +6,9 @@ import {
   effectiveAttentionStatus,
   groupAttentionEntriesByProject,
   selectAttentionEntries,
+  shouldOpenClaudeInTerminal,
   updateRecentActivity,
+  visibleAttentionEntries,
   type AttentionActivityEntry,
 } from "../src/agents/attention";
 
@@ -31,6 +33,27 @@ test("routes Attention Center threads to their configured app or terminal", () =
   assert.equal(attentionThreadTarget("codex-cli", "agent"), "terminal");
   assert.equal(attentionThreadTarget("claude-code", "agent"), "terminal");
   assert.equal(attentionThreadTarget("opencode", "agent"), "terminal");
+});
+
+test("opens Claude attention requests in their terminal", () => {
+  assert.equal(
+    shouldOpenClaudeInTerminal("claude-code", {
+      type: "active",
+      activeFlags: ["waitingOnUserInput"],
+    }),
+    true,
+  );
+  assert.equal(
+    shouldOpenClaudeInTerminal("claude-code", { type: "active", activeFlags: [] }),
+    false,
+  );
+  assert.equal(
+    shouldOpenClaudeInTerminal("codex-app", {
+      type: "active",
+      activeFlags: ["waitingOnApproval"],
+    }),
+    false,
+  );
 });
 
 test("shows approval and working tasks as active", () => {
@@ -78,6 +101,15 @@ test("keeps a configurable number of previously active tasks", () => {
     first,
   ]);
   assert.deepEqual(selectAttentionEntries([active, first, second], recent, 0).recent, []);
+});
+
+test("keeps cached menu entries visible during a cold refresh", () => {
+  const cached = [entry("cached", 1, { type: "active", activeFlags: [] })];
+  const fresh = [entry("fresh", 2, { type: "idle" })];
+
+  assert.equal(visibleAttentionEntries([], cached, true), cached);
+  assert.equal(visibleAttentionEntries(fresh, cached, true), fresh);
+  assert.equal(visibleAttentionEntries([], cached, false).length, 0);
 });
 
 test("groups visible attention tasks alphabetically by project", () => {

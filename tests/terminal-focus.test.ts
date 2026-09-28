@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { matchesCommandLine, parseProcessList, ttyDevicePath } from "../src/agents/terminal";
+import {
+  matchesCommandLine,
+  parseProcessList,
+  parseProcessWorkingDirectory,
+  selectGhosttyTerminal,
+  ttyDevicePath,
+} from "../src/agents/terminal";
 
 test("parses ps-style process listings with padded pids", () => {
   const output = [
@@ -31,4 +37,29 @@ test("normalizes macOS tty names into device paths", () => {
   assert.equal(ttyDevicePath("??"), undefined);
   assert.equal(ttyDevicePath("-"), undefined);
   assert.equal(ttyDevicePath("  "), undefined);
+});
+
+test("reads a process working directory from lsof field output", () => {
+  assert.equal(
+    parseProcessWorkingDirectory("p44739\nfcwd\nn/Users/test/project\n"),
+    "/Users/test/project",
+  );
+});
+
+test("selects the unique Ghostty terminal using cwd and title", () => {
+  const terminals = [
+    { id: "one", name: "Other task", cwd: "/Users/test/project" },
+    { id: "two", name: "✳ Fix session discovery", cwd: "/Users/test/project" },
+    { id: "three", name: "Fix session discovery", cwd: "/Users/test/other" },
+  ];
+
+  assert.deepEqual(
+    selectGhosttyTerminal(terminals, {
+      cwd: "/Users/test/project",
+      title: "Fix session discovery",
+    }),
+    terminals[1],
+  );
+  assert.equal(selectGhosttyTerminal(terminals, { cwd: "/Users/test/project" }), undefined);
+  assert.deepEqual(selectGhosttyTerminal(terminals, { cwd: "/Users/test/other" }), terminals[2]);
 });

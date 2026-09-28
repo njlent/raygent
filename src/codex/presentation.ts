@@ -2,6 +2,7 @@ import { Color, Icon, Image } from "@raycast/api";
 
 import { conversationTurns } from "./conversation";
 import type { CodexThread, DesktopRequest, LiveThread, ThreadStatus } from "./types";
+import { effectiveDesktopDetailStatus } from "./desktop-ipc-client";
 
 export type StatusPresentation = {
   label: string;
@@ -34,8 +35,16 @@ export function threadTitle(thread: Pick<CodexThread, "name" | "preview">): stri
   return title || "Untitled thread";
 }
 
-export function effectiveStatus(thread: CodexThread, live?: LiveThread): ThreadStatus {
-  return live?.state.threadRuntimeStatus ?? thread.status;
+export function effectiveStatus(
+  thread: CodexThread,
+  live?: LiveThread,
+  launchedStatus?: ThreadStatus,
+): ThreadStatus {
+  return effectiveDesktopDetailStatus(
+    thread.status,
+    live?.state.threadRuntimeStatus,
+    launchedStatus,
+  );
 }
 
 export function pendingDesktopRequests(live?: LiveThread): DesktopRequest[] {

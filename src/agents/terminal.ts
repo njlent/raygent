@@ -51,6 +51,42 @@ export function ttyDevicePath(tty: string): string | undefined {
   return name.startsWith("/dev/") ? name : `/dev/${name}`;
 }
 
+export type TerminalFocusHint = {
+  cwd?: string;
+  title?: string;
+};
+
+type GhosttyTerminal = {
+  id: string;
+  name: string;
+  cwd: string;
+};
+
+export function parseProcessWorkingDirectory(output: string): string | undefined {
+  return output
+    .split("\n")
+    .find((line) => line.startsWith("n"))
+    ?.slice(1);
+}
+
+export function selectGhosttyTerminal(
+  terminals: GhosttyTerminal[],
+  hint: TerminalFocusHint,
+): GhosttyTerminal | undefined {
+  const cwdMatches = hint.cwd
+    ? terminals.filter((terminal) => terminal.cwd === hint.cwd)
+    : terminals;
+  const title = hint.title?.trim().toLowerCase();
+  if (title) {
+    const titleMatches = cwdMatches.filter((terminal) => {
+      const name = terminal.name.trim().toLowerCase();
+      return name.includes(title) || title.includes(name);
+    });
+    if (titleMatches.length === 1) return titleMatches[0];
+  }
+  return cwdMatches.length === 1 ? cwdMatches[0] : undefined;
+}
+
 export async function findAgentProcessId(markers: string[]): Promise<number | undefined> {
   try {
     const { stdout } = isWindows
@@ -69,7 +105,62 @@ export async function findAgentProcessId(markers: string[]): Promise<number | un
   }
 }
 
-async function focusMacTerminalForPid(pid: number): Promise<boolean> {
+async function focusGhosttyForPid(pid: number, hint: TerminalFocusHint): Promise<boolean> {
+  let processCwd: string | undefined;
+  try {
+    const { stdout } = await execFileAsync("/usr/sbin/lsof", [
+      "-a",
+      "-p",
+      String(pid),
+      "-d",
+      "cwd",
+      "-Fn",
+    ]);
+    processCwd = parseProcessWorkingDirectory(stdout);
+  } catch {
+    processCwd = undefined;
+  }
+
+  try {
+    const query = [
+      `const ghostty = Application("Ghostty");`,
+      `if (!ghostty.running()) {`,
+      `  "[]";`,
+      `} else {`,
+      `  JSON.stringify(ghostty.terminals().map((terminal) => ({`,
+      `    id: terminal.id(),`,
+      `    name: terminal.name(),`,
+      `    cwd: terminal.workingDirectory(),`,
+      `  })));`,
+      `}`,
+    ].join("\n");
+    const { stdout } = await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", query]);
+    const terminals = JSON.parse(stdout) as GhosttyTerminal[];
+    const directories = [...new Set([processCwd, hint.cwd].filter(Boolean))] as string[];
+    const match =
+      directories
+        .map((cwd) => selectGhosttyTerminal(terminals, { cwd, title: hint.title }))
+        .find(Boolean) ?? selectGhosttyTerminal(terminals, { title: hint.title });
+    if (!match) return false;
+
+    const focus = [
+      `const ghostty = Application("Ghostty");`,
+      `const terminal = ghostty.terminals().find((candidate) => candidate.id() === ${JSON.stringify(match.id)});`,
+      `if (terminal) {`,
+      `  ghostty.focus(terminal);`,
+      `  "focused";`,
+      `} else {`,
+      `  "missing";`,
+      `}`,
+    ].join("\n");
+    const result = await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", focus]);
+    return result.stdout.trim() === "focused";
+  } catch {
+    return false;
+  }
+}
+
+async function focusMacTerminalForPid(pid: number, hint: TerminalFocusHint): Promise<boolean> {
   let tty: string | undefined;
   try {
     const { stdout } = await execFileAsync("/bin/ps", ["-p", String(pid), "-o", "tty="]);
@@ -123,10 +214,11 @@ async function focusMacTerminalForPid(pid: number): Promise<boolean> {
       "-e",
       script,
     ]);
-    return stdout.trim() === "focused";
+    if (stdout.trim() === "focused") return true;
   } catch {
-    return false;
+    // Ghostty may still host the process.
   }
+  return focusGhosttyForPid(pid, hint);
 }
 
 async function focusWindowsTerminalForPid(pid: number): Promise<boolean> {
@@ -169,9 +261,12 @@ async function focusWindowsTerminalForPid(pid: number): Promise<boolean> {
   }
 }
 
-export async function focusTerminalForPid(pid: number): Promise<boolean> {
+export async function focusTerminalForPid(
+  pid: number,
+  hint: TerminalFocusHint = {},
+): Promise<boolean> {
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  return isWindows ? focusWindowsTerminalForPid(pid) : focusMacTerminalForPid(pid);
+  return isWindows ? focusWindowsTerminalForPid(pid) : focusMacTerminalForPid(pid, hint);
 }
 
 async function launchWindowsPowerShell(

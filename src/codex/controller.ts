@@ -197,7 +197,14 @@ export async function resumeCodexInTerminal(
   preferences: Pick<Preferences, "codexExecutable">,
 ): Promise<void> {
   const livePid = await findAgentProcessId(["codex", thread.id]);
-  if (livePid && (await focusTerminalForPid(livePid))) return;
+  if (
+    livePid &&
+    (await focusTerminalForPid(livePid, {
+      cwd: thread.cwd,
+      title: thread.name ?? thread.preview.split("\n")[0],
+    }))
+  )
+    return;
   const executable = await findCodexExecutable(preferences.codexExecutable);
   await openTerminalCommand(executable, ["resume", thread.id], thread.cwd);
 }

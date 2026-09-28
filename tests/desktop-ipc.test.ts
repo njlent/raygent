@@ -4,10 +4,11 @@ import test from "node:test";
 import {
   applyDesktopPatches,
   desktopThreadKey,
+  effectiveDesktopDetailStatus,
   isDesktopThreadFollowed,
   shouldRetainDesktopFollow,
 } from "../src/codex/desktop-ipc-client";
-import type { DesktopConversationState } from "../src/codex/types";
+import type { DesktopConversationState, ThreadStatus } from "../src/codex/types";
 
 test("applies Codex desktop object and array patches", () => {
   const state: DesktopConversationState = {
@@ -82,4 +83,13 @@ test("retains desktop following only while a task is active", () => {
   assert.equal(shouldRetainDesktopFollow({ type: "active", activeFlags: [] }), true);
   assert.equal(shouldRetainDesktopFollow({ type: "idle" }), false);
   assert.equal(shouldRetainDesktopFollow({ type: "systemError" }), false);
+});
+
+test("preserves launched attention status until live desktop state arrives", () => {
+  const approval: ThreadStatus = { type: "active", activeFlags: ["waitingOnApproval"] };
+
+  assert.deepEqual(effectiveDesktopDetailStatus({ type: "idle" }, undefined, approval), approval);
+  assert.deepEqual(effectiveDesktopDetailStatus({ type: "idle" }, { type: "idle" }, approval), {
+    type: "idle",
+  });
 });

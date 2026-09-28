@@ -333,7 +333,8 @@ export async function resumeClaudeInTerminal(
   preferences: Pick<Preferences, "claudeExecutable">,
 ): Promise<void> {
   const livePid = await liveClaudeSessionPid(thread.id);
-  if (livePid && (await focusTerminalForPid(livePid))) return;
+  if (livePid && (await focusTerminalForPid(livePid, { cwd: thread.cwd, title: thread.title })))
+    return;
   const executable = await findClaudeExecutable(preferences.claudeExecutable);
   const configDir = claudeConfigDir();
   await openTerminalCommand(

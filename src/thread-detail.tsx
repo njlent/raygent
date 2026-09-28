@@ -236,8 +236,13 @@ export function ThreadDetail(props: {
     };
   }, [isRemote, thread.cwd, thread.updatedAt]);
 
-  const status = presentStatus(effectiveStatus(thread, live));
-  const working = effectiveStatus(thread, live).type === "active";
+  const currentStatus = effectiveStatus(
+    thread,
+    live,
+    surface === "codex-app" ? props.initialThread.status : undefined,
+  );
+  const status = presentStatus(currentStatus);
+  const working = currentStatus.type === "active";
   const desktopRequests = pendingDesktopRequests(live);
   const visibleDesktopApprovals = desktopRequests.filter(
     (request) =>
