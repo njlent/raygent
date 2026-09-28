@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fixed live Claude Code terminal-session detection on macOS outside UTC, restoring Working and Needs Input states in Raycast and the menu-bar Attention Center.
 - Added an Attention Center setting to open clicked threads in raygent by default or directly in Codex App or their corresponding terminal session, with OpenCode routed to its CLI.
 - Added a `raygent usage` shortcut to the Attention Center menu, directly below `Open raygent`.
 - Fixed stale usage bars and activity charts after refresh by giving each changed visual a content-versioned local filename.

@@ -404,6 +404,18 @@ type ClaudeSession = {
   status?: string;
 };
 
+export function claudeProcessStartMatches(recorded: string, observed: string): boolean {
+  const recordedStart = recorded.trim();
+  const observedStart = observed.trim();
+  if (recordedStart === observedStart) return true;
+
+  const recordedUtc = Date.parse(`${recordedStart} UTC`);
+  const observedLocal = Date.parse(observedStart);
+  return (
+    Number.isFinite(recordedUtc) && Number.isFinite(observedLocal) && recordedUtc === observedLocal
+  );
+}
+
 async function liveClaudeSessions(): Promise<Map<string, LiveClaudeSession>> {
   let names: string[];
   try {
@@ -439,7 +451,7 @@ async function liveClaudeSessions(): Promise<Map<string, LiveClaudeSession>> {
             "-o",
             "lstart=",
           ]);
-          if (stdout.trim() === session.procStart.trim()) {
+          if (claudeProcessStartMatches(session.procStart, stdout)) {
             active.set(session.sessionId, record);
           }
         } catch {

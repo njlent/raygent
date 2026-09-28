@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   claudeFileStats,
+  claudeProcessStartMatches,
   liveClaudeThreadStatus,
   parseClaudeHistory,
   renderClaudeActivity,
@@ -509,6 +510,23 @@ test("maps live session status onto thread status", () => {
     type: "active",
     activeFlags: [],
   });
+});
+
+test("matches Claude UTC session starts against local macOS process starts", () => {
+  assert.equal(
+    claudeProcessStartMatches(
+      "Tue Jul 28 13:03:10 2026",
+      new Date("2026-07-28T13:03:10Z").toString().replace(/ GMT.*$/, ""),
+    ),
+    true,
+  );
+  assert.equal(
+    claudeProcessStartMatches(
+      "Tue Jul 28 13:03:10 2026",
+      new Date("2026-07-28T13:04:10Z").toString().replace(/ GMT.*$/, ""),
+    ),
+    false,
+  );
 });
 
 test("shows a live session resting at the prompt as ready, not working", () => {
